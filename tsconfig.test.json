@@ -1,0 +1,13 @@
+// Offline regression tests (npm test). Compiles src/ and test/ with the application's compiler options
+// (decorators need tsc, type stripping is not enough) into test/dist, which the existing `dist/` rule in
+// .gitignore already ignores. `nest build` uses tsconfig.build.json (src/ only), so no test ships.
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "rootDir": ".",
+    "outDir": "./test/dist",
+    "incremental": false
+  },
+  "include": ["src/**/*", "test/**/*"],
+  "exclude": ["node_modules", "dist", "test/dist"]
+}
