@@ -7,7 +7,8 @@ import { FailureStage } from './kyc-submission.result';
 /**
  * How a failure is recorded. This is a PROVISIONAL DIAGNOSTIC classification made by the
  * integration: REIS has not yet provided its retry/timeout/error-code policy, so FAILED_PERMANENT
- * and FAILED_RETRYABLE are NOT confirmed REIS business rules. Nothing here retries anything.
+ * and FAILED_RETRYABLE are NOT confirmed REIS business rules. This module only classifies; the
+ * trigger poller decides from `persist` whether the revision is sent again.
  */
 export interface FailureClassification {
   stage: FailureStage;

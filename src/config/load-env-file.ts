@@ -1,6 +1,7 @@
 /**
- * Command-line tools (migrations, mappings seed, UAT check) load `.env` from the current folder
- * like the application does. Variables already set in the environment win; a missing file is fine.
+ * Command-line tools (migrations, mappings seed, SQLite backup, Oracle SQL check) load `.env`
+ * from the current folder like the application does. Variables already set in the environment
+ * win; a missing file is fine.
  */
 export function loadEnvFile(path = '.env'): void {
   try {

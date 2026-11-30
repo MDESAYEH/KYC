@@ -4,8 +4,8 @@
  * Why: Oracle rejects a bind variable named like a reserved word with ORA-01745 ("invalid
  * host/bind variable name"), e.g. `:from` or `:to`. UAT1 (17/11/2026) failed every claim UPDATE
  * (`SET PROCESS_STATUS = :to ... AND PROCESS_STATUS = :from`) with exactly that code. Mock
- * databases cannot reveal it, so every statement is checked before it reaches Oracle and in every
- * test double. Only names are ever reported, never values.
+ * databases cannot reveal it, so every statement is checked before it reaches Oracle
+ * (OracleSqlExecutor.execute / query). Only names are ever reported, never values.
  */
 
 /** Oracle reserved words (SQL Language Reference, "Oracle SQL Reserved Words"). */

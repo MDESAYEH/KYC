@@ -39,8 +39,8 @@ const asString = (v: unknown): string | null => (typeof v === 'string' ? v : nul
 /**
  * Processes a REIS /customerStatus callback:
  *
- *   security strategy -> validate -> correlate by systemId (= KYC_REF_NO) -> idempotent final
- *   status -> IFlexcubeStatusUpdater (mock until the FLEXCUBE mechanism is known)
+ *   security strategy -> validate -> correlate by systemId (= CIF; by the REIS customer id when
+ *   REIS sends none) -> idempotent final status -> IFlexcubeStatusUpdater (REIS_FINAL_STATUS)
  *
  * - The REIS final decision is persisted FIRST and is never lost: a FLEXCUBE update failure only
  *   changes `flexcubeUpdateStatus` (no automatic retry exists).

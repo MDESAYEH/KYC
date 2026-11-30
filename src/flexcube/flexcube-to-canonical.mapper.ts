@@ -34,8 +34,9 @@ import {
  *
  * Does here: required-field checks, Y/N -> boolean, date normalization (through the injected,
  * swappable IFlexcubeDateNormalizer), strict numeric parsing, resident interpretation (injected
- * IFlexcubeResidentParser), income-checkbox collection. Does NOT: trim/alter reference values,
- * guess formats, or default anything. Typed TransformationErrors are raised for bad input.
+ * IFlexcubeResidentParser), the single FUND_SOURCE as a one-element income list. Does NOT: alter
+ * reference values (only the key persons' KYC_ID and RELATIONSHIP code are trimmed), guess
+ * formats, or default anything. Typed TransformationErrors are raised for bad input.
  */
 @Injectable()
 export class FlexcubeToCanonicalMapper implements IFlexcubeToCanonicalMapper {
@@ -268,7 +269,7 @@ export class FlexcubeToCanonicalMapper implements IFlexcubeToCanonicalMapper {
     return n;
   }
 
-  /** Names of the income checkboxes set to 'Y', in the order received. Anything but Y/N is rejected. */
+  /** Required non-empty list of non-blank strings (e.g. PRODUCT_CODES), in the order received. */
   private list(values: unknown, field: string): string[] {
     if (!Array.isArray(values) || values.length === 0) throw new MissingRequiredFieldError(field);
     return values.map((v, n) => this.required(v, `${field}[${n}]`));

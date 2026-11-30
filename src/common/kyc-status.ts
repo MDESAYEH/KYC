@@ -28,13 +28,16 @@ export enum KycRequestStatus {
   FINALIZED = 'FINALIZED',
   /**
    * The onboarding request may have reached REIS but its outcome is unknown (timeout, reset,
-   * 5xx, unreadable 2xx). Never retried automatically: a retry could duplicate the onboarding.
+   * 5xx, unreadable 2xx). The trigger poller sends the same revision again after the retry delay,
+   * up to the attempt limit (FLEXCUBE_SYNC_RETRY_DELAY_MS / FLEXCUBE_SYNC_MAX_ATTEMPTS).
    */
   DELIVERY_UNCERTAIN = 'DELIVERY_UNCERTAIN',
   /**
    * FAILED_RETRYABLE / FAILED_PERMANENT are PROVISIONAL diagnostic classifications made by this
    * integration. They are NOT confirmed REIS business rules (REIS has not provided its retry,
-   * timeout or error-code policy) and nothing retries on the strength of them.
+   * timeout or error-code policy). The trigger poller acts on them: FAILED_RETRYABLE is sent
+   * again like DELIVERY_UNCERTAIN; FAILED_PERMANENT (REIS refused the data) only once the request
+   * built from FLEXCUBE has changed (recheck) or FCUBS sets a new CIF revision.
    */
   FAILED_RETRYABLE = 'FAILED_RETRYABLE',
   FAILED_PERMANENT = 'FAILED_PERMANENT',

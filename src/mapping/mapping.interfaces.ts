@@ -25,14 +25,15 @@ export interface IReferenceMappingRepository {
   find(type: ReferenceMappingType, flexcubeValue: string): Promise<ReferenceMappingEntry | null>;
   /** Inserts, or updates the existing (type, value) row. Throws InvalidReferenceMappingError. */
   upsert(input: ReferenceMappingInput): Promise<ReferenceMappingEntry>;
-  /** Throws UnmappedReferenceValueError when the (type, value) row does not exist. */
+  /** Every mapping, active or not (optionally of one type), ordered by type and FLEXCUBE value. */
   list(type?: ReferenceMappingType): Promise<ReferenceMappingEntry[]>;
 }
 export const REFERENCE_MAPPING_REPOSITORY = Symbol('IReferenceMappingRepository');
 
 /**
- * Collapses multiple selected income-source checkboxes into the single REIS value.
- * The business rule is TBD (open item 10): NO implementation exists on purpose.
+ * Turns the selected income sources into the single REIS value. How several sources combine is
+ * TBD (open item 10): the bound SingleSelectionSourceOfIncomeStrategy accepts exactly one (FLEXCUBE
+ * FUND_SOURCE is a single value) and rejects more.
  */
 export interface ISourceOfIncomeStrategy {
   toReisValue(selectedSources: string[]): Promise<string>;

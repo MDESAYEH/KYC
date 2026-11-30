@@ -13,8 +13,9 @@ import { WEBHOOK_SECURITY_STRATEGY } from './webhook.interfaces';
  * REIS -> bank POST /customerStatus. The security strategy is chosen by configuration and fails
  * safe: unconfigured = deny all, unrestricted dev mode is refused in production, bearer = Reis
  * "Authorization: Bearer <token>" (V1.4), unknown modes stop startup. The FLEXCUBE update uses IFlexcubeStatusUpdater
- * (currently the mock). A filter (see app.setup.ts) audits malformed /customerStatus attempts that the HTTP layer
- * rejects before the controller.
+ * (REIS_FINAL_STATUS on the staging row; an in-memory mock only without a FLEXCUBE database, outside production).
+ * A filter (see app.setup.ts) audits malformed /customerStatus attempts that the HTTP layer rejects before the
+ * controller.
  */
 @Module({
   imports: [PersistenceModule, FlexcubeModule],

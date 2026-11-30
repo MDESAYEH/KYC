@@ -1,6 +1,7 @@
 /**
- * Webhook authentication is NOT finalized (open item 8). Strategies (api key, mTLS, IP
- * allowlist, ...) implement this; none is assumed. Selected by configuration.
+ * Inbound webhook authentication, selected by configuration (WEBHOOK_SECURITY_MODE). Agreed with
+ * REIS (V1.4): bearer token (BearerWebhookSecurityStrategy). Other mechanisms (mTLS, IP allow-list,
+ * ...) would implement this interface.
  */
 export interface IWebhookSecurityStrategy {
   /** Return true if the request is allowed. Receives minimal request facts only. */

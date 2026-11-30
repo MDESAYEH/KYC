@@ -9,7 +9,10 @@ import { CustomerType } from './customer-type';
 interface CanonicalRelationBase {
   /** KYC_REF_NO of the parent (corporate) customer; must match the customer being sent. */
   parentKycRefNo: string;
-  /** The related party's OWN identifier, sent as the relation's systemId. Source TBD with Finexta/Reis. */
+  /**
+   * The related party's OWN identifier, sent as the relation's systemId:
+   * `<company KYC_REF_NO>-<KYC_ID>` (companyKycRefNoDashKycId, flexcube/related-party.ts).
+   */
   systemId: string;
   relationshipId: number;
 }

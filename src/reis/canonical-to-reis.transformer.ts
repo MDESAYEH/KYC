@@ -41,9 +41,16 @@ import { findInvalidReisDates } from './reis-date';
 import { REIS_CONFIG, ReisConfig } from './reis.config';
 import { ICanonicalToReisTransformer } from './reis.interfaces';
 
+/** Only agreed ID document type (Appendix "ID Document Type"); default when no type is mapped. */
+export const DEFAULT_DOCUMENT_TYPE = 'PASS';
+
+/** A-Z, a-z, space, dot, hyphen, apostrophe (applied after trimming). */
+const LATIN_NAME = /^[A-Za-z .'-]+$/;
+
 /**
  * Canonical -> REIS onboarding envelope (systemName/systemId/formId/relations on top level,
- * entity_type and all business fields inside `items`).
+ * entity_type and all business fields inside `items`). KycWorkflow uses it for every submission
+ * and for the recheck preview.
  *
  * - Translates FLEXCUBE values to REIS values only through IReferenceMappingService; an unmapped
  *   value throws UnmappedReferenceValueError (nothing is passed through or guessed).
@@ -51,16 +58,10 @@ import { ICanonicalToReisTransformer } from './reis.interfaces';
  *   citizenship, corporate nationality = incorporation country) from one mapped value.
  * - Throws typed errors BEFORE any REIS call; never returns a partially valid payload.
  * - No I/O besides reference-mapping lookups: no REIS calls, no persistence writes.
+ * - systemId is filled with KYC_REF_NO here; KycWorkflow replaces it with the CIF (the REIS
+ *   identity rule) before anything is sent.
  */
-/** Only agreed ID document type (Appendix "ID Document Type"); default when no type is mapped. */
-export const DEFAULT_DOCUMENT_TYPE = 'PASS';
-
-/** A-Z, a-z, space, dot, hyphen, apostrophe (applied after trimming). */
-const LATIN_NAME = /^[A-Za-z .'-]+$/;
-
 @Injectable()
-// Historical field-mapping baseline, also used by CifOnboardingPreview. The application submission
-// entry point is held; this transformer must not be wired back to sending under the new CIF rule.
 export class CanonicalToReisTransformer implements ICanonicalToReisTransformer {
   constructor(
     @Inject(REFERENCE_MAPPING_SERVICE) private readonly refs: IReferenceMappingService,

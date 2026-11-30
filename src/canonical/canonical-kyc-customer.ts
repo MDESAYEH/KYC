@@ -13,9 +13,12 @@ import { CustomerType } from './customer-type';
  */
 export interface CanonicalKycBase {
   readonly customerType: CustomerType;
-  /** Internal FLEXCUBE KYC reference. Historical requests used it as systemId; CIF cutover is held. */
+  /**
+   * Internal FLEXCUBE KYC reference (with SEQ_NO the internal key). Historical requests used it
+   * as REIS systemId; the CIF (customerNo) is sent now.
+   */
   kycRefNo: string;
-  /** Candidate FLEXCUBE CIF. Oracle source and pre-onboarding availability await Finexta confirmation. */
+  /** FLEXCUBE CIF (CUSTOMER_NO of the trigger row), sent as REIS systemId; null = refused before REIS. */
   customerNo: string | null;
   accountManagerLogin: string;
   accountManagerEmail: string;

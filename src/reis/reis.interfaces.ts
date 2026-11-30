@@ -30,8 +30,8 @@ export const REIS_ONBOARDING_CLIENT = Symbol('IReisOnboardingClient');
 
 /**
  * Canonical -> REIS onboarding envelope. Uses IReferenceMappingService; rejects unmapped values
- * and invalid input with typed errors, never guesses. `relations` defaults to none (the FLEXCUBE
- * source for corporate relations is TBD).
+ * and invalid input with typed errors, never guesses. `relations` defaults to the corporate
+ * customer's relatedPersons (key persons); individual customers have none.
  */
 export interface ICanonicalToReisTransformer {
   transform(

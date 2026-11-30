@@ -16,10 +16,11 @@ import {
 
 /**
  * =====================================================================================
- * PROVISIONAL - the final FLEXCUBE -> Integration API contract is TBD (open item 1).
- * Only names the FLEXCUBE team confirmed are marked CONFIRMED; every other name is a
- * placeholder to be adjusted when the final payload arrives. Y/N flags stay raw strings
- * here and are converted by the FLEXCUBE -> canonical mapper.
+ * The FLEXCUBE KYC as FlexcubeKycSource reads it from the STTM tables (FLEXCUBE never calls
+ * this service). Values are raw: Y/N flags stay strings, codes are untranslated, Oracle
+ * dates arrive as YYYY-MM-DD strings. FlexcubeToCanonicalMapper performs every check: the
+ * class-validator decorators below are NOT evaluated on this path (no ValidationPipe
+ * validates this type). Fields marked CONFIRMED were confirmed by the FLEXCUBE team.
  * =====================================================================================
  */
 export const YES_NO = ['Y', 'N'] as const;
@@ -49,7 +50,7 @@ export class FlexcubeIndividualDto {
   /** Example name used by the FLEXCUBE team (ACC_PURPOSE -> account_purpose_individual). */
   @IsString() @IsNotEmpty() ACC_PURPOSE: string;
   @IsString() @IsNotEmpty() RESIDENT: string;
-  /** STTM_KYC_RETAIL_CUSTOM.FUND_SOURCE: one source-of-income value (mapping V2_5). */
+  /** Source: STTM_KYC_RETAIL_CUSTOM.FUNDS_SOURCE; one source-of-income value (mapping V2_5). */
   @IsString() @IsNotEmpty() FUND_SOURCE: string;
   /** Numeric (REIS m_income is numeric). Plain numeric strings and standard thousands formatting are accepted; blank/null/NaN are rejected, never 0. Transport TBD. */
   @StrictNumber() @IsNumber({ allowNaN: false, allowInfinity: false }) MONTHLY_INCOME: number;
@@ -118,7 +119,10 @@ export class FlexcubeCorporateDto {
 export class FlexcubeCustomerRequest {
   /** Internal KYC reference; the historical REIS identity rule is superseded by the CIF requirement. */
   @IsString() @IsNotEmpty() KYC_REF_NO: string;
-  /** Candidate CIF; source/lifecycle unverified. Missing CIF must never be replaced by KYC_REF_NO. */
+  /**
+   * The CIF from the trigger row (STTM_CUSTOMER_CUSTOM.CUSTOMER_NO), sent as REIS systemId.
+   * A missing CIF is never replaced by KYC_REF_NO.
+   */
   @IsOptional() @IsString() CUSTOMER_NO?: string;
   @IsIn(['INDIVIDUAL', 'CORPORATE']) CUSTOMER_TYPE: 'INDIVIDUAL' | 'CORPORATE';
   @IsString() @IsNotEmpty() ACCOUNT_MANAGER_LOGIN: string;

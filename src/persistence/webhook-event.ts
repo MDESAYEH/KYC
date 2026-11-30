@@ -23,7 +23,10 @@ export type WebhookProcessingResult =
 export interface WebhookEvent {
   eventId: string;
   receivedAt: Date;
-  /** Echoed REIS systemId (= KYC_REF_NO), truncated; null if absent/unusable or unauthorized. */
+  /**
+   * REIS systemId (= the CIF we sent; the matched case's systemId when REIS sends none), truncated;
+   * null if absent, unusable or unauthorized.
+   */
   systemId: string | null;
   /** Echoed status text, truncated; null if absent or unauthorized. */
   incomingStatus: string | null;

@@ -5,12 +5,12 @@ import { ReisFinalStatus } from '../../reis/reis-status';
  *
  *   STTM_KYC_REIS_PAYLOAD_CUSTOM
  *     KYC_REF_NO         FLEXCUBE KYC reference number
- *     SEQ_NO             submission sequence, +1 for every amendment
+ *     SEQ_NO             CIF revision (STTM_CUSTOMER.MOD_NO); a new revision is a new row
  *     MSGID              unique API message id
  *     REQUEST            JSON request sent to REIS
  *     RESPONSE           initial JSON response received from REIS
  *     PROCESS_STATUS     N new | W in progress | S success (REIS answered) | E failure
- *     REIS_FINAL_STATUS  CLEAN | BLOCKED (FLEXCUBE authorizes accounts only for CLEAN)
+ *     REIS_FINAL_STATUS  CLEAN | PENDING | BLOCKED (FLEXCUBE authorizes accounts only for CLEAN)
  *     RETRY_COUNT        retry attempts for the same submission
  *     REQ_DATE           when the request was sent (set when the row is claimed)
  *     RES_DATE           when the submission completed (S or E)

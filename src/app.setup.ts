@@ -2,7 +2,7 @@ import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { CustomerStatusMalformedRequestFilter } from './webhook/customer-status-malformed.filter';
 
 /**
- * Application-level HTTP wiring shared by main.ts and the tests.
+ * Application-level HTTP wiring, applied by main.ts.
  *
  * The malformed-request filter is registered with useGlobalFilters (not APP_FILTER) because only
  * globally registered filters see errors raised by the Express body parser before the controller

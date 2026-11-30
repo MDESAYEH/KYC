@@ -46,7 +46,7 @@ export interface StatementInfo {
   statementType: number;
 }
 
-/** Guard for describe(): exported for unit tests. */
+/** Guard for describe(): a single SELECT / WITH / INSERT / UPDATE statement only. */
 export function assertParseOnly(sql: string): void {
   if (!PARSE_ONLY_ALLOWED.test(sql) || /;\s*\S/.test(sql)) throw new ParseOnlyRefusedError();
 }

@@ -14,7 +14,7 @@ export interface KycCase {
   kycRefNo: string;
   /** Null until the customer is created in FLEXCUBE. */
   customerNo: string | null;
-  /** Value sent to REIS as systemId (currently equal to kycRefNo). */
+  /** Value sent to REIS as systemId: the FLEXCUBE CIF (CUSTOMER_NO), see KycWorkflow. */
   reisSystemId: string;
   reisCustomerId: number | null;
   riskCalculationId: string | null;
@@ -62,7 +62,7 @@ export interface NewKycCase {
   kycRefNo: string;
   customerType: CustomerType;
   customerNo?: string | null;
-  /** Defaults to kycRefNo (current correlation rule). */
+  /** REIS systemId: KycWorkflow always passes the CIF. Falls back to kycRefNo (historical rule). */
   reisSystemId?: string;
   /** FLEXCUBE submission sequence; defaults to 1. */
   seqNo?: number;
