@@ -13,7 +13,10 @@ import {
   TRIGGER_READY,
   VALIDATION_MARKER,
 } from '../src/flexcube/source/customer-trigger.source';
-import { FlexcubeKycSource } from '../src/flexcube/source/flexcube-kyc-source';
+import {
+  FlexcubeKycSource,
+  KycDetailsNotFoundError,
+} from '../src/flexcube/source/flexcube-kyc-source';
 import { OWN_MSGID_PATTERN, StagingFinalStatus } from '../src/flexcube/staging/flexcube-staging';
 import {
   createFlexcubeSqlExecutor,
@@ -370,8 +373,18 @@ describe('CustomerTriggerSource SQL and rows', () => {
       pickedStatus: 'P',
       maxRows: 5,
     });
-    assert.ok(db.last.sql.includes(`REGEXP_LIKE(s.MSGID, '${OWN_MSGID_PATTERN}', 'i')`));
-    assert.match(flat(db.last.sql), /AND NVL\(s.RETRY_COUNT, 0\) > 0 /);
+    const sql = flat(db.last.sql);
+    assert.ok(sql.includes(`REGEXP_LIKE(s.MSGID, '${OWN_MSGID_PATTERN}', 'i')`));
+    assert.match(sql, /WHERE s.PROCESS_STATUS = :newStatus AND NVL\(s.RETRY_COUNT, 0\) > 0 /);
+    assert.match(
+      sql,
+      / AND \(s.RES_DATE IS NULL OR s.RES_DATE < SYSDATE - \(:delaySeconds \/ 86400\)\) /,
+    );
+    assert.match(sql, / AND t.READY_TO_SCAN = :pickedStatus /);
+    assert.match(
+      sql,
+      /JOIN STTM_CUSTOMER c ON c.CUSTOMER_NO = t.CUSTOMER_NO AND c.MOD_NO = s.SEQ_NO /,
+    );
   });
 
   it('findRecheckDue: our E rows with a marker, latest revision only, with the refused request', async () => {
@@ -427,10 +440,24 @@ describe('CustomerTriggerSource SQL and rows', () => {
       delaySeconds: 300,
       maxRows: 5,
     });
+    const sql = flat(db.last.sql);
     assert.match(
-      flat(db.last.sql),
+      sql,
       /NOT EXISTS \(SELECT 1 FROM STTM_KYC_REIS_PAYLOAD_CUSTOM h WHERE h.KYC_REF_NO = s.KYC_REF_NO AND h.SEQ_NO > s.SEQ_NO\)/,
     );
+    assert.match(sql, /WHERE s.PROCESS_STATUS = :errorStatus AND NOT EXISTS/);
+    assert.ok(
+      sql.includes(
+        'AND (INSTR(s.RESPONSE, :validationMarker) > 0 OR INSTR(s.RESPONSE, :rejectedMarker) > 0 ' +
+          'OR INSTR(s.RESPONSE, :refusedAgainMarker) > 0)',
+      ),
+    );
+    assert.ok(sql.includes(`REGEXP_LIKE(s.MSGID, '${OWN_MSGID_PATTERN}', 'i')`));
+    assert.match(
+      sql,
+      / AND \(s.RES_DATE IS NULL OR s.RES_DATE < SYSDATE - \(:delaySeconds \/ 86400\)\) /,
+    );
+    assert.match(sql, / AND t.READY_TO_SCAN = :errorStatus /);
   });
 
   it('markPicked (U -> P, or E -> P for a recheck) and markError (U/P -> E) only at the same CIF revision', async () => {
@@ -468,8 +495,81 @@ describe('CustomerTriggerSource SQL and rows', () => {
   });
 });
 
-describe('FlexcubeKycSource.refreshCorporateSupport', () => {
-  it('proves the key-person type column (metadata only), caches 10 minutes, fails safe', async () => {
+describe('FlexcubeKycSource', () => {
+  it('load: one STTM_KYC_RETAIL row plus its products; text trimmed, blanks dropped, dates YYYY-MM-DD', async () => {
+    const db = new RecordingSqlExecutor();
+    const source = new FlexcubeKycSource(db);
+    // The recording executor answers every SELECT with these rows, so the detail row also carries PRODUCT_CODE.
+    db.rows = [
+      {
+        FIRST_NAME: ' Testfirstname ',
+        LAST_NAME: 'Testlastname',
+        BIRTH_DATE: new Date(1990, 0, 31),
+        BIRTH_PLACE: '   ',
+        PASSPORT_NO: 'P0000001',
+        PASSPORT_EXPIRY_DATE: '2031-12-31',
+        RELATION_PEP: 'N',
+        NATIONALITY: 'LY',
+        LOCAL_ADDR_COUNTRY: 'TN',
+        OCCUPATION: 'ENG',
+        ACC_PURPOSE: 'SAVING',
+        RESIDENT: 'Y',
+        FUNDS_SOURCE: 'SALARY',
+        TOTAL_INCOME: '1,500.00',
+        ACCOUNT_MANAGER_LOGIN: 'rm.user ',
+        ACCOUNT_MANAGER_EMAIL: 'rm.user@bank.test',
+        PEP: 'N',
+        DISTRIBUTION_CHANNEL: null,
+        PRODUCT_CODE: ' SAV1 ',
+      },
+    ];
+
+    assert.deepEqual(await source.load({ kycRefNo: 'KYC-T-0001', customerType: 'INDIVIDUAL' }), {
+      KYC_REF_NO: 'KYC-T-0001',
+      CUSTOMER_TYPE: 'INDIVIDUAL',
+      ACCOUNT_MANAGER_LOGIN: 'rm.user',
+      ACCOUNT_MANAGER_EMAIL: 'rm.user@bank.test',
+      PEP: 'N',
+      PRODUCT_CODES: ['SAV1'],
+      DISTRIBUTION_CHANNEL: undefined,
+      individual: {
+        FIRST_NAME: 'Testfirstname',
+        LAST_NAME: 'Testlastname',
+        BIRTH_DATE: '1990-01-31',
+        BIRTH_PLACE: undefined,
+        NID: 'P0000001',
+        EXPIRY_DATE: '2031-12-31',
+        RELATION_PEP: 'N',
+        NATIONALITY: 'LY',
+        CITIZENSHIP: 'TN',
+        PROFESSION: 'ENG',
+        ACC_PURPOSE: 'SAVING',
+        RESIDENT: 'Y',
+        FUND_SOURCE: 'SALARY',
+        // passed on raw: the mapper parses it (parseStrictNumber)
+        MONTHLY_INCOME: '1,500.00',
+      },
+    });
+    assert.deepEqual(
+      db.statements.map((x) => x.binds),
+      [{ kycRefNo: 'KYC-T-0001' }, { kycRefNo: 'KYC-T-0001' }],
+    );
+    assert.match(db.statements[0].sql, /FROM STTM_KYC_RETAIL r/);
+    assert.match(db.statements[1].sql, /FROM STTM_KYC_RETAIL_PRODUCT_CUSTOM/);
+
+    for (const rows of [[], [{}, {}]]) {
+      db.rows = rows;
+      await assert.rejects(
+        source.load({ kycRefNo: 'KYC-T-0001', customerType: 'INDIVIDUAL' }),
+        (e: unknown) =>
+          e instanceof KycDetailsNotFoundError &&
+          e.kycRefNo === 'KYC-T-0001' &&
+          !e.message.includes('KYC-T-0001'),
+      );
+    }
+  });
+
+  it('refreshCorporateSupport: proves the key-person type column (metadata only), caches 10 minutes, fails safe', async () => {
     const db = new RecordingSqlExecutor();
     const source = new FlexcubeKycSource(db, 'kp_type');
     db.rows = [{ N: 1 }];

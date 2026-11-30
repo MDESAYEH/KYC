@@ -766,17 +766,6 @@ describe('TriggerSyncService: rechecks (staging E, trigger E)', () => {
     assert.deepEqual(await s.service.runOnce(), summary({ found: 1, skipped: 1 }));
     assert.deepEqual(s.afterQueries(), ['staging.reclaimFailed']);
   });
-
-  it('never rechecks an E row without a data-problem marker, nor one with a higher revision', async () => {
-    const s = setup();
-    failedEarlier(s, { response: { error: 'REIS_AUTH_REJECTED', attempts: 5 } });
-    assert.deepEqual(await s.service.runOnce(), summary({}));
-
-    const older = setup();
-    failedEarlier(older, { response: { stage: 'VALIDATION' } });
-    older.db.addRow({ kycRefNo: KYC_REF, seqNo: 2, status: 'S' });
-    assert.deepEqual(await older.service.runOnce(), summary({}));
-  });
 });
 
 describe('TriggerSyncService: a revision REIS already answered (U again)', () => {
@@ -857,7 +846,8 @@ describe('TriggerSyncService: a revision REIS already answered (U again)', () =>
   it('CURRENT BEHAVIOUR (reported): a W row whose trigger is still U is refused, then nothing selects it again', async () => {
     // A worker died between claim (W) and markPicked (trigger still U). The next pass refuses the revision and
     // sets the trigger to E; stale recovery later moves the row to N, but the retry pass needs trigger P and the
-    // recheck pass needs staging E, so the revision is not picked up again by any pass.
+    // recheck pass needs staging E, so the revision is not picked up again by any pass. (Those selection rules are
+    // the fake's copy of customer-trigger.source.ts; the real SQL conditions are pinned in staging-sql.test.ts.)
     const s = setup();
     s.db.addCif(CIF, KYC_REF);
     s.details.details.set(KYC_REF, detailsOf(KYC_REF));
@@ -1014,19 +1004,6 @@ describe('TriggerSyncService: selection', () => {
     const noZeros = setup({ cifAllowlist: new Set(['12345']) });
     newCif(noZeros, CIF);
     assert.deepEqual(await noZeros.service.runOnce(), summary({}));
-  });
-
-  it('own rows only: a retry row with a foreign MSGID is never selected', async () => {
-    const s = setup();
-    s.db.addCif(CIF, KYC_REF, { trigger: 'P' });
-    s.db.addRow({
-      kycRefNo: KYC_REF,
-      seqNo: 1,
-      status: 'N',
-      retryCount: 1,
-      msgId: 'FINEXTA-TEST-1',
-    });
-    assert.deepEqual(await s.service.runOnce(), summary({}));
   });
 });
 
