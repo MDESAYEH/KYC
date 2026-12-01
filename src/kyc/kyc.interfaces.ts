@@ -2,7 +2,7 @@ import { FlexcubeCustomerRequest } from '../flexcube/dto/flexcube-customer.reque
 import { KycSubmissionResult } from './kyc-submission.result';
 
 export interface SubmitOptions {
-  /** Staging SEQ_NO of the submission (= STTM_CUSTOMER.MOD_NO). A higher one than stored is an amendment. */
+  /** Staging SEQ_NO of the submission (first = STTM_CUSTOMER.MOD_NO). A higher one than stored is a revaluation. */
   seqNo: number;
 }
 

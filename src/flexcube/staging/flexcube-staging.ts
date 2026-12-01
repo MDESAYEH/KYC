@@ -9,7 +9,7 @@ import {
  *
  *   STTM_KYC_REIS_PAYLOAD_CUSTOM
  *     KYC_REF_NO         FLEXCUBE KYC reference number
- *     SEQ_NO             CIF revision (STTM_CUSTOMER.MOD_NO); a new revision is a new row
+ *     SEQ_NO             submission: the first = STTM_CUSTOMER.MOD_NO, each revaluation (trigger R) the highest + 1
  *     MSGID              unique API message id
  *     REQUEST            JSON request sent to REIS
  *     RESPONSE           initial JSON response received from REIS
