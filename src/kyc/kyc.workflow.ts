@@ -108,7 +108,7 @@ export class KycWorkflow implements IKycWorkflow {
         // A rejected amendment never touches the previous (closed) submission's case.
         return { ...(await this.failure(classification, null)), kycCase: existing };
       }
-      return this.failBeforeReis(request, kycRefNo, existing, classification);
+      return this.failBeforeReis(request, kycRefNo, seqNo, existing, classification);
     }
     const reisSystemId = this.identityOf(request);
     if (reisSystemId === null || reisRequest.systemId !== reisSystemId) {
@@ -286,10 +286,15 @@ export class KycWorkflow implements IKycWorkflow {
     return { outcome: 'DUPLICATE', reason, kycCase };
   }
 
-  /** Persists a failure raised before REIS was contacted. */
+  /**
+   * Persists a failure raised before REIS was contacted. A new case records the submission's SEQ_NO and CIF:
+   * corrected data of the same revision is then a retry of this case, not an amendment (an amendment counts a
+   * second revision, and the callback of its PENDING answer would be quarantined).
+   */
   private async failBeforeReis(
     request: FlexcubeCustomerRequest,
     kycRefNo: string,
+    seqNo: number,
     existing: KycCase | null,
     classification: FailureClassification,
   ): Promise<KycSubmissionResult> {
@@ -299,7 +304,13 @@ export class KycWorkflow implements IKycWorkflow {
       const reisSystemId = this.identityOf(request);
       if (customerType && reisSystemId !== null) {
         try {
-          kycCase = await this.cases.create({ kycRefNo, customerType, reisSystemId });
+          kycCase = await this.cases.create({
+            kycRefNo,
+            customerType,
+            customerNo: reisSystemId,
+            seqNo,
+            reisSystemId,
+          });
         } catch (error) {
           if (error instanceof DuplicateKycCaseError) {
             const winner = await this.cases.findByKycRefNo(kycRefNo);

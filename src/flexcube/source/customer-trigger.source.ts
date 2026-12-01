@@ -38,7 +38,8 @@ export interface TriggerWork {
   picked: boolean;
   /**
    * A revision that failed validation (never sent) is checked again: the data may have been corrected in FLEXCUBE
-   * without a new CIF revision. Its trigger is E and its staging row E.
+   * without a new CIF revision. Its trigger is E and its staging row E (N when an earlier recheck's claim was
+   * handed back by recoverStale).
    */
   recheck: boolean;
   /** For a recheck after a REIS rejection: the REQUEST that was refused (sent again only if the data changed). */
@@ -94,7 +95,9 @@ export const retryDueSql = (stagingTable: string, corporate: boolean): string =>
 /**
  * Our E rows that failed validation (RESPONSE stage VALIDATION) or whose data REIS refused (HTTP 4xx), last checked
  * before the delay, trigger E and the CIF still at the same revision: the KYC is read and validated again.
- * Only the latest revision of a KYC is rechecked: an older row stays E as history once a higher SEQ_NO exists.
+ * An N row with a marker and trigger E is such a recheck whose worker died before it picked the trigger (recoverStale
+ * handed the claim back; the RESPONSE keeps the marker): it is rechecked the same way. Only the latest revision of a
+ * KYC is rechecked: an older row stays E as history once a higher SEQ_NO exists.
  */
 export const recheckDueSql = (stagingTable: string, corporate: boolean): string =>
   `SELECT t.CUSTOMER_NO, t.KYC_REF_NO, c.MOD_NO AS CIF_MOD_NO, m.KYC_CUST_TYPE, s.REQUEST AS PREVIOUS_REQUEST
@@ -102,7 +105,7 @@ export const recheckDueSql = (stagingTable: string, corporate: boolean): string 
      JOIN ${customerTriggerTable} t ON t.KYC_REF_NO = s.KYC_REF_NO
      JOIN STTM_CUSTOMER c ON c.CUSTOMER_NO = t.CUSTOMER_NO AND c.MOD_NO = s.SEQ_NO
      JOIN STTM_KYC_MASTER m ON m.KYC_REF_NO = t.KYC_REF_NO
-    WHERE s.PROCESS_STATUS = :errorStatus
+    WHERE s.PROCESS_STATUS IN (:errorStatus, :newStatus)
       AND NOT EXISTS (SELECT 1 FROM ${stagingTable} h
                        WHERE h.KYC_REF_NO = s.KYC_REF_NO AND h.SEQ_NO > s.SEQ_NO)
       AND (INSTR(s.RESPONSE, :validationMarker) > 0 OR INSTR(s.RESPONSE, :rejectedMarker) > 0
@@ -205,7 +208,10 @@ export class CustomerTriggerSource {
     return rows.map((r) => toWork(r, true));
   }
 
-  /** Validation failures and REIS data refusals whose recheck delay has passed (trigger E, staging E). */
+  /**
+   * Validation failures and REIS data refusals whose recheck delay has passed (trigger E, staging E; or staging N
+   * when an earlier recheck's claim was handed back).
+   */
   async findRecheckDue(
     maxRows: number,
     corporate: boolean,
@@ -213,6 +219,7 @@ export class CustomerTriggerSource {
   ): Promise<TriggerWork[]> {
     const rows = await this.db.query(this.sql.recheck[corporate ? 'corporate' : 'individual'], {
       errorStatus: TRIGGER_ERROR,
+      newStatus: 'N',
       validationMarker: VALIDATION_MARKER,
       rejectedMarker: REJECTED_MARKER,
       refusedAgainMarker: REFUSED_AGAIN_MARKER,

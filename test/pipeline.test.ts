@@ -55,10 +55,11 @@ function pipeline(modNo = 1) {
     new FinalStatusSqlExecutor(db),
     'STTM_KYC_REIS_PAYLOAD_CUSTOM',
   );
+  const staging = new FakeStaging(db);
   const sync = new TriggerSyncService(
     new FakeTriggerSource(db) as unknown as CustomerTriggerSource,
     details as unknown as FlexcubeKycSource,
-    new FakeStaging(db) as unknown as StagingSubmissionRepository,
+    staging as unknown as StagingSubmissionRepository,
     realWorkflow({ cases, reis, updater }),
     {
       batchSize: 20,
@@ -87,7 +88,7 @@ function pipeline(modNo = 1) {
   setDetails();
   const row = () => db.row(KYC_REF, modNo);
   const theCase = () => cases.all()[0];
-  return { db, cases, reis, sync, callback, setDetails, row, theCase };
+  return { db, staging, cases, reis, sync, callback, setDetails, row, theCase };
 }
 
 const noBirthDate = (r: FlexcubeCustomerRequest): void => {
@@ -256,22 +257,72 @@ describe('pipeline: trigger U -> REIS -> staging / REIS_FINAL_STATUS -> callback
     assert.equal(p.theCase().retryCount, 1);
   });
 
-  it('CURRENT BEHAVIOUR (reported): a first validation failure at MOD_NO > 1 turns the corrected send into an amendment, so its PENDING callback is quarantined', async () => {
+  it('a validation failure at MOD_NO > 1, corrected in FLEXCUBE: sent as the same revision, its PENDING callback is applied', async () => {
     const p = pipeline(4);
     p.setDetails(noBirthDate);
-    await p.sync.runOnce();
-    // the case of the refused revision is stored with SEQ_NO 1, not the trigger's MOD_NO 4
-    assert.equal(p.theCase().seqNo, 1);
+    assert.equal((await p.sync.runOnce()).failed, 1);
+    // the case of the refused revision carries the trigger's MOD_NO and the CIF
+    assert.equal(p.theCase().seqNo, 4);
+    assert.equal(p.theCase().customerNo, CIF);
 
     p.setDetails();
     p.reis.answer({ status: ReisOnboardingStatus.PENDING, reisId: 247 });
     assert.equal((await p.sync.runOnce()).sent, 1);
     assert.equal(p.theCase().seqNo, 4);
-    assert.equal(p.theCase().revisionCount, 2);
-    assert.equal(p.reis.sent.length, 1); // REIS only ever saw one revision
-
-    assert.equal(await p.callback(status('CUSTOMER')), 'RECONCILIATION_REQUIRED');
+    assert.equal(p.theCase().revisionCount, 1);
+    assert.equal(p.reis.sent.length, 1);
     assert.equal(p.row()?.finalStatus, 'PENDING');
+
+    assert.equal(await p.callback(status('CUSTOMER')), 'APPLIED');
+    assert.equal(p.row()?.finalStatus, 'CLEAN');
+    assert.equal(p.theCase().internalRequestStatus, KycRequestStatus.FINALIZED);
+  });
+
+  it('a worker that died between the claim and the pick: sent once the claim is handed back, callback applied', async () => {
+    const p = pipeline();
+    p.db.addRow({ kycRefNo: KYC_REF, seqNo: 1, status: 'W' }); // claimed, then the worker died (trigger U)
+    p.reis.answer({ status: ReisOnboardingStatus.PENDING, reisId: 247 });
+
+    assert.equal((await p.sync.runOnce()).skipped, 1);
+    assert.equal(p.db.trigger(CIF), 'U');
+    assert.equal(p.reis.sent.length, 0);
+
+    p.staging.expireClaims();
+    assert.equal((await p.sync.runOnce()).sent, 1);
+    assert.equal(p.reis.sent.length, 1);
+    assert.equal(p.row()?.status, 'S');
+    assert.equal(p.db.trigger(CIF), 'P');
+    assert.equal(await p.callback(status('CUSTOMER')), 'APPLIED');
+    assert.equal(p.row()?.finalStatus, 'CLEAN');
+  });
+
+  it('REIS answered but the answer was not stored: the handed-back claim restores it, nothing is sent twice', async () => {
+    const p = pipeline();
+    p.reis.answer({ status: ReisOnboardingStatus.PENDING, reisId: 247 });
+    p.db.fault(
+      'staging.complete',
+      () => {
+        throw new Error('stopped');
+      },
+      1,
+    );
+    await p.sync.runOnce();
+    assert.equal(p.row()?.status, 'W');
+    assert.equal(p.db.trigger(CIF), 'P');
+
+    p.staging.expireClaims();
+    assert.equal((await p.sync.runOnce()).sent, 1);
+    assert.equal(p.reis.sent.length, 1);
+    assert.equal(p.row()?.status, 'S');
+    assert.equal(p.row()?.finalStatus, 'PENDING');
+    assert.deepEqual(parsed(p.row()?.response), {
+      status: 'PENDING',
+      riskCalculationId: null,
+      reisId: '247',
+      restoredFromCase: true,
+    });
+    assert.equal(await p.callback(status('CUSTOMER')), 'APPLIED');
+    assert.equal(p.row()?.finalStatus, 'CLEAN');
   });
 
   it('logs carry codes, references and counts, never the customer or the token', async () => {

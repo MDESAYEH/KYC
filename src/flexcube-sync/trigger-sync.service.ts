@@ -108,7 +108,10 @@ const errorCode = (error: unknown) =>
  *    built from FLEXCUBE differs from the refused one (data corrected), or as a new revision (U);
  *  - the KYC cannot be built (missing / invalid data, never sent): E, and checked again every recheck delay, so
  *    data corrected in FLEXCUBE is sent without a new CIF revision;
- *  - database problem before REIS: the claim is given back, nothing counted.
+ *  - database problem before REIS: the claim is given back, nothing counted;
+ *  - the process stops after the claim, before the trigger is picked: the row stays W and the trigger keeps U (E
+ *    for a recheck); a pass that meets it leaves both alone, and once recoverStale hands the row back as N the
+ *    ready pass (the recheck pass) takes it again. Only the holder of a claim ever sends.
  * A KYC whose staging table already holds a HIGHER SEQ_NO is never sent (trigger E).
  * Logs carry the KYC reference, SEQ_NO, counts, steps and codes; never a name or a payload.
  */
@@ -212,7 +215,19 @@ export class TriggerSyncService {
           });
           return { outcome: 'skipped', technical: false };
         }
-        // Failed or being processed: the recheck / retry passes handle it.
+        if (await this.staging.stillOpen(key)) {
+          // Another claim won (the row is N again or W): the trigger stays U and a later pass claims the row. A worker
+          // that died before picking the trigger left it W; recoverStale hands it back as N after STALE_CLAIM_MINUTES.
+          this.logger.log({
+            event: 'flexcube.trigger.stillOpen',
+            runId,
+            kycRefNo: work.kycRefNo,
+            seqNo: work.seqNo,
+          });
+          return { outcome: 'skipped', technical: false };
+        }
+        // Failed (E), or left at W by another program (nothing recovers it): trigger E. A failed row that carries a
+        // recheck marker comes back through the recheck pass; anything else needs a person.
         return this.refuse(work, runId, 'REVISION_ALREADY_STAGED');
       }
       claimed = true;

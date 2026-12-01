@@ -210,7 +210,7 @@ export class FakeTriggerSource implements TriggerPort {
         'E',
         corporate,
         (r) =>
-          r.status === 'E' &&
+          (r.status === 'E' || r.status === 'N') &&
           !this.db.rowsOf(r.kycRefNo).some((h) => h.seqNo > r.seqNo) &&
           RECHECK_TEXT.some((m) => (r.response ?? '').includes(m)),
       )
@@ -297,6 +297,7 @@ type StagingPort = Pick<
   | 'release'
   | 'reclaimFailed'
   | 'alreadySent'
+  | 'stillOpen'
   | 'markPendingAnswer'
   | 'repairDuplicateResponse'
   | 'unclaimFailed'
@@ -309,10 +310,19 @@ type CompleteOutcome = Parameters<StagingSubmissionRepository['complete']>[1];
 
 /** StagingSubmissionRepository over FakeFlexcube (in-progress status W). */
 export class FakeStaging implements StagingPort {
-  /** What recoverStale reports (REQ_DATE is not modelled). */
+  /** Added to what recoverStale reports. */
   staleRows = 0;
+  /** Claims older than STALE_CLAIM_MINUTES (REQ_DATE is not modelled: expireClaims marks them). */
+  private readonly expired = new Set<string>();
 
   constructor(private readonly db: FakeFlexcube) {}
+
+  /** The W rows of now are older than STALE_CLAIM_MINUTES: the next recoverStale hands back ours. */
+  expireClaims(): void {
+    for (const row of this.db.staging.values()) {
+      if (row.status === 'W') this.expired.add(this.db.keyOf(row));
+    }
+  }
 
   insertNew(key: StagingKey, msgId: string): Promise<boolean> {
     return this.db.run('staging.insertNew', [key, msgId], () => {
@@ -333,7 +343,11 @@ export class FakeStaging implements StagingPort {
   reclaimFailed(key: StagingKey, markers: readonly [string, string, string]): Promise<boolean> {
     return this.db.run('staging.reclaimFailed', [key, markers], () => {
       const row = this.db.row(key.kycRefNo, key.seqNo);
-      if (!row || row.status !== 'E' || !markers.some((m) => (row.response ?? '').includes(m))) {
+      if (
+        !row ||
+        !['E', 'N'].includes(row.status) ||
+        !markers.some((m) => (row.response ?? '').includes(m))
+      ) {
         return false;
       }
       row.status = 'W';
@@ -348,6 +362,13 @@ export class FakeStaging implements StagingPort {
       [key],
       () => this.db.row(key.kycRefNo, key.seqNo)?.status === 'S',
     );
+  }
+
+  stillOpen(key: StagingKey): Promise<boolean> {
+    return this.db.run('staging.stillOpen', [key], () => {
+      const row = this.db.row(key.kycRefNo, key.seqNo);
+      return row?.status === 'N' || (row?.status === 'W' && OWN_MSGID.test(row.msgId));
+    });
   }
 
   markPendingAnswer(key: StagingKey): Promise<boolean> {
@@ -405,8 +426,22 @@ export class FakeStaging implements StagingPort {
     });
   }
 
+  /** Our expired W rows -> N, counted as an attempt. */
   recoverStale(minutes: number): Promise<number> {
-    return this.db.run('staging.recoverStale', [minutes], () => this.staleRows);
+    return this.db.run('staging.recoverStale', [minutes], () => {
+      let recovered = 0;
+      for (const key of this.expired) {
+        const row = this.db.staging.get(key);
+        if (row?.status === 'W' && OWN_MSGID.test(row.msgId)) {
+          row.status = 'N';
+          row.retryCount += 1;
+          row.resDate = this.db.tick();
+          recovered++;
+        }
+      }
+      this.expired.clear();
+      return this.staleRows + recovered;
+    });
   }
 
   private move(key: StagingKey, from: string[], to: string): boolean {

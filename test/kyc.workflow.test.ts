@@ -469,11 +469,79 @@ describe('KycWorkflow.submit: validation before REIS', () => {
     assert.equal(stored.internalRequestStatus, S.VALIDATION_FAILED);
     assert.equal(stored.lastErrorCode, 'MISSING_REQUIRED_FIELD');
     assert.equal(stored.reisSystemId, CIF);
-    // CURRENT BEHAVIOUR (reported): the case is created without the submission's SEQ_NO and CIF.
-    assert.equal(stored.seqNo, 1);
-    assert.equal(stored.customerNo, null);
+    // the submission's SEQ_NO and CIF: corrected data of this revision is a retry, not an amendment (next tests)
+    assert.equal(stored.seqNo, 5);
+    assert.equal(stored.customerNo, CIF);
+    assert.equal(stored.revisionCount, 1);
     assert.equal(s.reis.sent.length, 0);
     assert.deepEqual(logs.of('kyc.submission.failed')[0].persistedStatus, 'VALIDATION_FAILED');
+  });
+
+  it('corrected data of the same revision (SEQ_NO > 1) is a retry of that case: one revision, callback applied', async () => {
+    const s = setup();
+    failed(await s.workflow.submit(request(withoutBirthDate), { seqNo: 4 }));
+    s.cases.calls.length = 0;
+    s.reis.answer(answer(ReisOnboardingStatus.PENDING));
+
+    const result = onboarded(await s.workflow.submit(request(), { seqNo: 4 }));
+
+    assert.deepEqual(s.cases.calls, [
+      'findByKycRefNo',
+      'reopenForRetry',
+      'updateInternalStatus',
+      'recordOnboardingResult',
+    ]);
+    assert.equal(s.cases.all().length, 1);
+    assert.equal(result.kycCase.seqNo, 4);
+    assert.equal(result.kycCase.revisionCount, 1);
+    assert.equal(result.kycCase.customerNo, CIF);
+    assert.equal(s.reis.sent.length, 1);
+    // one revision ever sent under the CIF: the REIS callback has a single origin and is applied
+    assert.equal(
+      (await s.cases.applyFinalStatus(CIF, ReisFinalStatus.CUSTOMER)).outcome,
+      'APPLIED',
+    );
+  });
+
+  it('a HIGHER SEQ_NO after a validation failure is still an amendment of the case', async () => {
+    const s = setup();
+    failed(await s.workflow.submit(request(withoutBirthDate), { seqNo: 4 }));
+    s.cases.calls.length = 0;
+    s.reis.answer(answer(ReisOnboardingStatus.CLEAN));
+
+    const result = onboarded(await s.workflow.submit(request(), { seqNo: 5 }));
+
+    assert.equal(s.cases.calls[1], 'reopenForAmendment');
+    assert.equal(result.kycCase.seqNo, 5);
+    // counted as a second revision although REIS never saw SEQ_NO 4 (conservative: see callback-revision-binding.md)
+    assert.equal(result.kycCase.revisionCount, 2);
+  });
+
+  it('a case stored before this fix (SEQ_NO 1 for revision 4) still makes the corrected send an amendment, until repaired', async () => {
+    const legacy = () =>
+      kycCase({ internalRequestStatus: S.VALIDATION_FAILED, customerNo: null, seqNo: 1 });
+
+    const s = setup();
+    s.cases.seed(legacy());
+    s.reis.answer(answer(ReisOnboardingStatus.PENDING));
+    const sent = onboarded(await s.workflow.submit(request(), { seqNo: 4 }));
+    assert.equal(sent.kycCase.revisionCount, 2);
+    assert.equal(
+      (await s.cases.applyFinalStatus(CIF, ReisFinalStatus.CUSTOMER)).outcome,
+      'RECONCILIATION_REQUIRED',
+    );
+
+    // repaired by hand before the corrected data is sent: seq_no = the staging SEQ_NO of the failed revision
+    const repaired = setup();
+    repaired.cases.seed({ ...legacy(), seqNo: 4 });
+    repaired.reis.answer(answer(ReisOnboardingStatus.PENDING));
+    const retried = onboarded(await repaired.workflow.submit(request(), { seqNo: 4 }));
+    assert.equal(retried.kycCase.revisionCount, 1);
+    assert.equal(retried.kycCase.customerNo, CIF);
+    assert.equal(
+      (await repaired.cases.applyFinalStatus(CIF, ReisFinalStatus.CUSTOMER)).outcome,
+      'APPLIED',
+    );
   });
 
   const invalid: [string, (r: FlexcubeCustomerRequest) => void, string, string][] = [

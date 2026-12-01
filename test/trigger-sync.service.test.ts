@@ -837,30 +837,226 @@ describe('TriggerSyncService: a revision REIS already answered (U again)', () =>
     assert.deepEqual(s.afterQueries(), [
       'staging.claim',
       'staging.alreadySent',
+      'staging.stillOpen',
       'trigger.markError',
     ]);
     assert.equal(s.db.trigger(CIF), 'E');
     assert.equal(logs.of('flexcube.trigger.refused')[0].reason, 'REVISION_ALREADY_STAGED');
   });
+});
 
-  it('CURRENT BEHAVIOUR (reported): a W row whose trigger is still U is refused, then nothing selects it again', async () => {
-    // A worker died between claim (W) and markPicked (trigger still U). The next pass refuses the revision and
-    // sets the trigger to E; stale recovery later moves the row to N, but the retry pass needs trigger P and the
-    // recheck pass needs staging E, so the revision is not picked up again by any pass. (Those selection rules are
-    // the fake's copy of customer-trigger.source.ts; the real SQL conditions are pinned in staging-sql.test.ts.)
+describe('TriggerSyncService: a worker that died between the claim and the pick', () => {
+  beforeEach(() => logs.clear());
+
+  // (The selection rules below are the fake's copy of customer-trigger.source.ts and staging-submission.repository.ts;
+  // the real SQL conditions are pinned in staging-sql.test.ts.)
+
+  it('keeps the trigger U while the row is claimed, then sends the revision once recoverStale hands it back', async () => {
     const s = setup();
-    s.db.addCif(CIF, KYC_REF);
-    s.details.details.set(KYC_REF, detailsOf(KYC_REF));
-    s.db.addRow({ kycRefNo: KYC_REF, seqNo: 1, status: 'W' });
+    newCif(s);
+    s.db.addRow({ kycRefNo: KYC_REF, seqNo: 1, status: 'W' }); // claimed (N -> W), then the worker died
+    s.workflow.willReturn(onboarded(ReisOnboardingStatus.CLEAN));
+
+    // every pass before STALE_CLAIM_MINUTES: nothing sent, nothing set to E
+    for (let pass = 0; pass < 2; pass++) {
+      assert.deepEqual(await s.service.runOnce(), summary({ found: 1, skipped: 1 }));
+    }
+    assert.deepEqual(
+      s.afterQueries(),
+      [1, 2].flatMap(() => ['staging.claim', 'staging.alreadySent', 'staging.stillOpen']),
+    );
+    assert.equal(s.db.trigger(CIF), 'U');
+    assert.equal(s.db.row(KYC_REF, 1)?.status, 'W');
+    assert.equal(s.workflow.submitted.length, 0);
+    assert.deepEqual(
+      logs.of('flexcube.trigger.stillOpen').map((l) => [l.kycRefNo, l.seqNo]),
+      [
+        [KYC_REF, 1],
+        [KYC_REF, 1],
+      ],
+    );
+    assert.deepEqual(logs.of('flexcube.trigger.refused'), []);
+
+    // the claim is handed back as N (an attempt is counted): the ready pass claims, picks and sends it
+    s.staging.expireClaims();
+    s.db.calls.length = 0;
+    assert.deepEqual(await s.service.runOnce(), summary({ found: 1, sent: 1 }));
+    assert.deepEqual(s.afterQueries(), [
+      'staging.claim',
+      'details.load',
+      'trigger.markPicked',
+      'workflow.submit',
+      'staging.complete',
+    ]);
+    const row = s.db.row(KYC_REF, 1);
+    assert.equal(row?.status, 'S');
+    assert.equal(row?.retryCount, 1);
+    assert.equal(s.db.trigger(CIF), 'P');
+    assert.equal(s.workflow.submitted.length, 1);
+    assert.equal(logs.of('flexcube.trigger.item').at(-1)?.attempt, 2);
+
+    // done: no pass selects it again
+    assert.deepEqual(await s.service.runOnce(), summary({}));
+  });
+
+  it('two workers: while one holds the claim the other sends nothing and leaves the trigger alone', async () => {
+    const a = setup();
+    newCif(a);
+    const otherWorkflow = new ScriptedWorkflow();
+    const b = new TriggerSyncService(
+      new FakeTriggerSource(a.db) as unknown as CustomerTriggerSource,
+      a.details as unknown as FlexcubeKycSource,
+      new FakeStaging(a.db) as unknown as StagingSubmissionRepository,
+      otherWorkflow,
+      {
+        batchSize: 20,
+        maxAttempts: 3,
+        retryDelayMs: 60_000,
+        recheckDelayMs: 300_000,
+        cifAllowlist: new Set<string>(),
+      },
+    );
+    let otherPass: unknown;
+    // B's whole pass runs while A holds the claim and has not picked the trigger yet
+    a.db.fault(
+      'details.load',
+      async () => {
+        otherPass = await b.runOnce();
+        return PASS;
+      },
+      1,
+    );
+    a.workflow.willReturn(onboarded(ReisOnboardingStatus.CLEAN));
+
+    assert.deepEqual(await a.service.runOnce(), summary({ found: 1, sent: 1 }));
+    assert.deepEqual(otherPass, summary({ found: 1, skipped: 1 }));
+    assert.equal(otherWorkflow.submitted.length, 0);
+    assert.equal(a.workflow.submitted.length, 1);
+    assert.equal(a.db.row(KYC_REF, 1)?.status, 'S');
+    assert.equal(a.db.trigger(CIF), 'P');
+  });
+
+  it('leaves the trigger U when another claim won and gave the row back (N): the next pass sends it', async () => {
+    const s = setup();
+    newCif(s);
+    s.db.addRow({ kycRefNo: KYC_REF, seqNo: 1, status: 'N' });
+    s.db.fault('staging.claim', () => false, 1);
+
+    assert.deepEqual(await s.service.runOnce(), summary({ found: 1, skipped: 1 }));
+    assert.equal(s.db.trigger(CIF), 'U');
+
+    s.workflow.willReturn(onboarded(ReisOnboardingStatus.CLEAN));
+    assert.deepEqual(await s.service.runOnce(), summary({ found: 1, sent: 1 }));
+    assert.equal(s.db.trigger(CIF), 'P');
+  });
+
+  it('still refuses a row another program left at W (not our MSGID: nothing would hand it back)', async () => {
+    const s = setup();
+    newCif(s);
+    s.db.addRow({ kycRefNo: KYC_REF, seqNo: 1, status: 'W', msgId: 'LEGACY-0001' });
+    s.staging.expireClaims();
 
     assert.deepEqual(await s.service.runOnce(), summary({ found: 1, failed: 1 }));
+    assert.deepEqual(s.afterQueries(), [
+      'staging.claim',
+      'staging.alreadySent',
+      'staging.stillOpen',
+      'trigger.markError',
+    ]);
+    assert.equal(s.db.row(KYC_REF, 1)?.status, 'W');
+    assert.equal(s.db.trigger(CIF), 'E');
+    assert.equal(logs.of('flexcube.trigger.refused')[0].reason, 'REVISION_ALREADY_STAGED');
+  });
+
+  it('a revision the earlier poller refused while it was claimed (N, trigger E, no marker) waits for U again', async () => {
+    // What the code before this fix left behind: no pass selects such a row, the fix does not repair it by itself.
+    const s = setup();
+    s.db.addCif(CIF, KYC_REF, { trigger: 'E' });
+    s.details.details.set(KYC_REF, detailsOf(KYC_REF));
+    s.db.addRow({ kycRefNo: KYC_REF, seqNo: 1, status: 'N', retryCount: 1 });
+
+    assert.deepEqual(await s.service.runOnce(), summary({}));
+
+    // once FCUBS sets the trigger back to U, the ready pass sends it
+    s.db.triggers.get(CIF)!.readyToScan = 'U';
+    s.workflow.willReturn(onboarded(ReisOnboardingStatus.CLEAN));
+    assert.deepEqual(await s.service.runOnce(), summary({ found: 1, sent: 1 }));
+    assert.equal(s.db.row(KYC_REF, 1)?.status, 'S');
+    assert.equal(s.db.trigger(CIF), 'P');
+  });
+
+  /** A recheck claimed its row (E -> W, RETRY_COUNT 0) and the worker died; the trigger is `trigger`. */
+  function recheckClaimed(s: Setup, trigger: string, row: { request?: string; response: object }) {
+    s.db.addCif(CIF, KYC_REF, { trigger });
+    s.details.details.set(KYC_REF, detailsOf(KYC_REF));
+    s.db.addRow({
+      kycRefNo: KYC_REF,
+      seqNo: 1,
+      status: 'W',
+      retryCount: 0,
+      request: row.request ?? null,
+      response: JSON.stringify(row.response),
+    });
+  }
+
+  it('a recheck that died before it picked the trigger (E) is rechecked again once its claim is handed back', async () => {
+    const s = setup();
+    recheckClaimed(s, 'E', { response: { error: 'MISSING_REQUIRED_FIELD', stage: 'VALIDATION' } });
+
+    assert.deepEqual(await s.service.runOnce(), summary({})); // claimed: no pass takes it
     assert.equal(s.db.trigger(CIF), 'E');
 
-    const row = s.db.row(KYC_REF, 1);
-    assert.ok(row);
-    row.status = 'N'; // what recoverStale does to it five minutes later
-    row.retryCount = 1;
-    assert.deepEqual(await s.service.runOnce(), summary({}));
+    s.staging.expireClaims();
+    s.workflow.willReturn(onboarded(ReisOnboardingStatus.CLEAN));
+    assert.deepEqual(await s.service.runOnce(), summary({ found: 1, sent: 1 }));
+    assert.deepEqual(s.afterQueries(), [
+      'staging.reclaimFailed',
+      'details.load',
+      'trigger.markPicked',
+      'workflow.submit',
+      'staging.complete',
+    ]);
+    assert.equal(s.db.row(KYC_REF, 1)?.status, 'S');
+    assert.equal(s.db.row(KYC_REF, 1)?.retryCount, 0);
+    assert.equal(s.db.trigger(CIF), 'P');
+    assert.equal(logs.of('flexcube.trigger.item')[0].recheck, true);
+  });
+
+  it('an interrupted recheck of a REIS refusal still does not resend the request while the data is unchanged', async () => {
+    const s = setup();
+    recheckClaimed(s, 'E', {
+      request: JSON.stringify({ systemId: CIF, profession: 'ENG' }),
+      response: { error: 'REIS_ONBOARDING_HTTP_ERROR', stage: 'REIS_ONBOARDING' },
+    });
+    s.staging.expireClaims();
+
+    assert.deepEqual(await s.service.runOnce(), summary({ found: 1, skipped: 1 }));
+    assert.deepEqual(s.afterQueries(), [
+      'staging.reclaimFailed',
+      'details.load',
+      'workflow.preview',
+      'staging.unclaimFailed',
+    ]);
+    assert.equal(s.workflow.submitted.length, 0);
+    assert.equal(s.db.row(KYC_REF, 1)?.status, 'E');
+    assert.equal(s.db.trigger(CIF), 'E');
+  });
+
+  it('a recheck that died after it picked the trigger (P) is finished by the retry pass, not rechecked', async () => {
+    const s = setup();
+    recheckClaimed(s, 'P', { response: { error: 'MISSING_REQUIRED_FIELD', stage: 'VALIDATION' } });
+    s.staging.expireClaims();
+    s.workflow.willReturn(onboarded(ReisOnboardingStatus.CLEAN));
+
+    assert.deepEqual(await s.service.runOnce(), summary({ found: 1, sent: 1 }));
+    assert.deepEqual(s.afterQueries(), [
+      'staging.claim',
+      'details.load',
+      'workflow.submit',
+      'staging.complete',
+    ]);
+    assert.equal(logs.of('flexcube.trigger.item')[0].recheck, false);
+    assert.equal(s.db.trigger(CIF), 'P');
   });
 });
 
@@ -1080,6 +1276,7 @@ describe('createTriggerSync (FLEXCUBE_* configuration)', () => {
           'query',
           [
             'errorStatus',
+            'newStatus',
             'validationMarker',
             'rejectedMarker',
             'refusedAgainMarker',
