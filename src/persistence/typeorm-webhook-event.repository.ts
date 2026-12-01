@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
+import { truncate } from '../common/truncate';
 import { WebhookEventEntity } from './entities/webhook-event.entity';
 import {
   IWebhookEventRepository,
@@ -12,7 +13,7 @@ import {
 } from './webhook-event';
 
 const cut = (v: string | null | undefined, max: number): string | null =>
-  v === undefined || v === null ? null : v.length > max ? v.slice(0, max) : v;
+  v === undefined || v === null ? null : truncate(v, max);
 
 function toDomain(e: WebhookEventEntity): WebhookEvent {
   return {

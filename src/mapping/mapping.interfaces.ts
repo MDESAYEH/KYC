@@ -25,8 +25,6 @@ export interface IReferenceMappingRepository {
   find(type: ReferenceMappingType, flexcubeValue: string): Promise<ReferenceMappingEntry | null>;
   /** Inserts, or updates the existing (type, value) row. Throws InvalidReferenceMappingError. */
   upsert(input: ReferenceMappingInput): Promise<ReferenceMappingEntry>;
-  /** Every mapping, active or not (optionally of one type), ordered by type and FLEXCUBE value. */
-  list(type?: ReferenceMappingType): Promise<ReferenceMappingEntry[]>;
 }
 export const REFERENCE_MAPPING_REPOSITORY = Symbol('IReferenceMappingRepository');
 

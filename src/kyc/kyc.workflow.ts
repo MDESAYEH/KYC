@@ -1,13 +1,13 @@
 import { Logger } from '@nestjs/common';
 import { CanonicalKycCustomer, CustomerType } from '../canonical';
-import { ReisOnboardingRequest } from '../reis/dto';
+import { ReisOnboardingRequest, ReisOnboardingResponse } from '../reis/dto';
 import { FlexcubeUpdateStatus, KycRequestStatus } from '../common/kyc-status';
 import { FlexcubeCustomerRequest } from '../flexcube/dto/flexcube-customer.request';
 import {
   IFlexcubeStatusUpdater,
   IFlexcubeToCanonicalMapper,
 } from '../flexcube/flexcube.interfaces';
-import { KycCase } from '../persistence/kyc-case';
+import { KycCase, NewKycCase } from '../persistence/kyc-case';
 import { DuplicateKycCaseError } from '../persistence/persistence.errors';
 import { InvalidFieldValueError } from '../canonical/transformation.errors';
 import { IKycCaseRepository, RETRYABLE_STATUSES } from '../persistence/persistence.interfaces';
@@ -26,6 +26,7 @@ import {
   reisAnswerFromCase,
   SubmissionDuplicate,
   SubmissionFailed,
+  SubmissionOnboarded,
 } from './kyc-submission.result';
 import { IKycWorkflow, SubmitOptions } from './kyc.interfaces';
 
@@ -36,6 +37,31 @@ const DUPLICATE_REASON: Partial<Record<KycRequestStatus, DuplicateReason>> = {
   [KycRequestStatus.REIS_REJECTED]: 'ALREADY_REJECTED',
   [KycRequestStatus.FINALIZED]: 'ALREADY_FINALIZED',
 };
+
+/**
+ * Statuses whose case the same revision may reopen. The poller decides when a revision is sent again (staging row
+ * claimed): a revision REIS refused (FAILED_PERMANENT) is sent again when FCUBS sets U or the recheck finds
+ * corrected data.
+ */
+const REOPENABLE: readonly KycRequestStatus[] = [
+  ...RETRYABLE_STATUSES,
+  KycRequestStatus.FAILED_PERMANENT,
+];
+
+const MISSING_KYC_REF_NO: FailureClassification = {
+  stage: 'VALIDATION',
+  code: 'MISSING_REQUIRED_FIELD',
+  message: 'Required field "KYC_REF_NO" is missing or blank',
+  requestMayHaveReachedReis: false,
+  persist: KycRequestStatus.VALIDATION_FAILED,
+};
+
+/** A request that can be sent: the REIS body and the identity it carries. */
+interface Prepared {
+  canonicalType: CustomerType;
+  reisRequest: ReisOnboardingRequest;
+  reisSystemId: string;
+}
 
 /**
  * One submission of a FLEXCUBE customer to REIS:
@@ -74,93 +100,94 @@ export class KycWorkflow implements IKycWorkflow {
     }
     const kycRefNo = request?.KYC_REF_NO;
     if (typeof kycRefNo !== 'string' || kycRefNo.trim() === '') {
-      return this.failure(
-        {
-          stage: 'VALIDATION',
-          code: 'MISSING_REQUIRED_FIELD',
-          message: 'Required field "KYC_REF_NO" is missing or blank',
-          requestMayHaveReachedReis: false,
-          persist: KycRequestStatus.VALIDATION_FAILED,
-        },
-        null,
-      );
+      return this.failure(MISSING_KYC_REF_NO, null);
     }
 
     // 1. Idempotency: a revision REIS accepted (CLEAN / PENDING / REJECT / final) is never sent again. A newer
     //    SEQ_NO (amendment) is allowed once the previous revision is closed.
     const existing = await this.cases.findByKycRefNo(kycRefNo);
     const amendment = existing !== null && seqNo > existing.seqNo;
-    // The poller decides when a revision is sent again (staging row claimed): a revision REIS refused
-    // (FAILED_PERMANENT) is sent again when FCUBS sets U or the recheck finds corrected data.
-    const reopenable = [...RETRYABLE_STATUSES, KycRequestStatus.FAILED_PERMANENT];
-    if (existing && !amendment && !reopenable.includes(existing.internalRequestStatus)) {
+    if (existing && !amendment && !REOPENABLE.includes(existing.internalRequestStatus)) {
       return this.duplicate(existing);
     }
 
     // 2. Validate, normalize and transform. Any failure here means REIS is never called.
-    let canonicalType: CustomerType;
-    let reisRequest;
-    try {
-      const canonical = this.mapper.map(request);
-      canonicalType = canonical.customerType;
-      reisRequest = await this.toReisRequest(canonical);
-    } catch (error) {
-      const classification = classifyPreReisFailure(error);
-      if (!classification) throw error; // unexpected: do not hide bugs
+    const prepared = await this.prepare(request);
+    if ('failure' in prepared) {
       if (amendment) {
         // A rejected amendment never touches the previous (closed) submission's case.
-        return { ...(await this.failure(classification, null)), kycCase: existing };
+        return { ...(await this.failure(prepared.failure, null)), kycCase: existing };
       }
-      return this.failBeforeReis(request, kycRefNo, seqNo, existing, classification);
+      return this.failBeforeReis(request, kycRefNo, seqNo, existing, prepared.failure);
+    }
+
+    // 3. Create (or reopen) the case.
+    const opened = await this.openCase({ kycRefNo, seqNo, existing, amendment, ...prepared });
+    if ('outcome' in opened) return opened;
+
+    // 4. and 5. Call REIS once and record its answer.
+    return this.sendToReis(opened, prepared.reisRequest);
+  }
+
+  /** Mapping and transformation (systemId = CIF): the REIS request, or why it cannot be built. */
+  private async prepare(
+    request: FlexcubeCustomerRequest,
+  ): Promise<Prepared | { failure: FailureClassification }> {
+    let canonical: CanonicalKycCustomer;
+    let reisRequest: ReisOnboardingRequest;
+    try {
+      canonical = this.mapper.map(request);
+      reisRequest = await this.toReisRequest(canonical);
+    } catch (error) {
+      const failure = classifyPreReisFailure(error);
+      if (!failure) throw error; // unexpected: do not hide bugs
+      return { failure };
     }
     const reisSystemId = this.identityOf(request);
     if (reisSystemId === null || reisRequest.systemId !== reisSystemId) {
       throw new Error('Internal error: REIS systemId does not match the submission identity');
     }
+    return { canonicalType: canonical.customerType, reisRequest, reisSystemId };
+  }
 
-    // 3. Create (or reopen) the case.
+  /** Creates the case, or reopens it for a retry or an amendment; a concurrent submission wins as DUPLICATE. */
+  private async openCase(
+    p: Prepared & { kycRefNo: string; seqNo: number; existing: KycCase | null; amendment: boolean },
+  ): Promise<KycCase | SubmissionDuplicate> {
     let kycCase: KycCase;
-    if (existing && amendment) {
-      const reopened = await this.cases.reopenForAmendment(
-        existing.internalId,
-        seqNo,
-        canonicalType,
-      );
-      if (!reopened) return this.duplicate((await this.cases.findByKycRefNo(kycRefNo)) ?? existing);
-      kycCase = reopened;
-    } else if (existing) {
-      const reopened = await this.cases.reopenForRetry(
-        existing.internalId,
-        canonicalType,
-        reopenable,
-      );
-      if (!reopened) return this.duplicate((await this.cases.findByKycRefNo(kycRefNo)) ?? existing);
+    if (p.existing) {
+      const reopened = p.amendment
+        ? await this.cases.reopenForAmendment(p.existing.internalId, p.seqNo, p.canonicalType)
+        : await this.cases.reopenForRetry(p.existing.internalId, p.canonicalType, REOPENABLE);
+      if (!reopened) {
+        return this.duplicate((await this.cases.findByKycRefNo(p.kycRefNo)) ?? p.existing);
+      }
       kycCase = reopened;
     } else {
-      try {
-        kycCase = await this.cases.create({
-          kycRefNo,
-          customerType: canonicalType,
-          // The trimmed CIF, as in failBeforeReis: every case stores the same value.
-          customerNo: reisSystemId,
-          seqNo,
-          reisSystemId,
-        });
-      } catch (error) {
-        if (error instanceof DuplicateKycCaseError) {
-          const winner = await this.cases.findByKycRefNo(kycRefNo);
-          if (winner) return this.duplicate(winner);
-        }
-        throw error;
-      }
+      const created = await this.createCase({
+        kycRefNo: p.kycRefNo,
+        customerType: p.canonicalType,
+        // The trimmed CIF, as in failBeforeReis: every case stores the same value.
+        customerNo: p.reisSystemId,
+        seqNo: p.seqNo,
+        reisSystemId: p.reisSystemId,
+      });
+      if ('outcome' in created) return created;
+      kycCase = created;
     }
     if (!kycCase.customerNo) {
-      kycCase = await this.cases.attachCustomerNo(kycCase.internalId, reisSystemId);
+      kycCase = await this.cases.attachCustomerNo(kycCase.internalId, p.reisSystemId);
     }
+    return kycCase;
+  }
 
-    // 4. Call REIS once. The client authenticates afresh; retries are the poller's decision.
+  /** Calls REIS once (the client authenticates afresh; retries are the poller's decision). */
+  private async sendToReis(
+    kycCase: KycCase,
+    reisRequest: ReisOnboardingRequest,
+  ): Promise<KycSubmissionResult> {
     await this.cases.updateInternalStatus(kycCase.internalId, KycRequestStatus.SUBMITTED_TO_REIS);
-    let response;
+    let response: ReisOnboardingResponse;
     try {
       response = await this.reis.onboard(reisRequest, { correlationId: kycCase.internalId });
     } catch (error) {
@@ -174,8 +201,15 @@ export class KycWorkflow implements IKycWorkflow {
       });
       throw error;
     }
+    return this.recordAnswer(kycCase, reisRequest, response);
+  }
 
-    // 5. Persist the onboarding result (CLEAN / PENDING / REJECT stay distinct).
+  /** Stores REIS' answer (CLEAN / PENDING / REJECT stay distinct) and tells FLEXCUBE an immediate decision. */
+  private async recordAnswer(
+    kycCase: KycCase,
+    reisRequest: ReisOnboardingRequest,
+    response: ReisOnboardingResponse,
+  ): Promise<SubmissionOnboarded> {
     const updated = await this.cases.recordOnboardingResult(kycCase.internalId, {
       reisOnboardingStatus: response.status,
       riskCalculationId:
@@ -280,28 +314,33 @@ export class KycWorkflow implements IKycWorkflow {
     classification: FailureClassification,
   ): Promise<KycSubmissionResult> {
     let kycCase: KycCase | null = existing;
-    if (!kycCase) {
-      const customerType = this.customerTypeOf(request);
-      const reisSystemId = this.identityOf(request);
-      if (customerType && reisSystemId !== null) {
-        try {
-          kycCase = await this.cases.create({
-            kycRefNo,
-            customerType,
-            customerNo: reisSystemId,
-            seqNo,
-            reisSystemId,
-          });
-        } catch (error) {
-          if (error instanceof DuplicateKycCaseError) {
-            const winner = await this.cases.findByKycRefNo(kycRefNo);
-            if (winner) return this.duplicate(winner);
-          }
-          throw error;
-        }
-      }
+    const customerType = this.customerTypeOf(request);
+    const reisSystemId = this.identityOf(request);
+    if (!kycCase && customerType && reisSystemId !== null) {
+      const created = await this.createCase({
+        kycRefNo,
+        customerType,
+        customerNo: reisSystemId,
+        seqNo,
+        reisSystemId,
+      });
+      if ('outcome' in created) return created;
+      kycCase = created;
     }
     return this.failure(classification, kycCase);
+  }
+
+  /** Creates the case; when a concurrent submission created it first, that case is the DUPLICATE answer. */
+  private async createCase(input: NewKycCase): Promise<KycCase | SubmissionDuplicate> {
+    try {
+      return await this.cases.create(input);
+    } catch (error) {
+      if (error instanceof DuplicateKycCaseError) {
+        const winner = await this.cases.findByKycRefNo(input.kycRefNo);
+        if (winner) return this.duplicate(winner);
+      }
+      throw error;
+    }
   }
 
   private customerTypeOf(request: FlexcubeCustomerRequest): CustomerType | null {

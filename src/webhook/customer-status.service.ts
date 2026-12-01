@@ -8,6 +8,7 @@ import { KycCase } from '../persistence/kyc-case';
 import { IKycCaseRepository, KYC_CASE_REPOSITORY } from '../persistence/persistence.interfaces';
 import {
   IWebhookEventRepository,
+  NewWebhookEvent,
   WEBHOOK_EVENT_REPOSITORY,
   WebhookEvent,
   WebhookProcessingResult,
@@ -36,6 +37,74 @@ const toInt = (v: unknown): number | null => {
 };
 
 const asString = (v: unknown): string | null => (typeof v === 'string' ? v : null);
+
+/** A callback body read leniently, before validation. */
+interface CallbackFields {
+  /** The body's own fields (only their names are ever logged). */
+  received: Record<string, unknown>;
+  /** The fields to validate: `status` also from "Status", `systemId` also from another spelling or a number. */
+  fields: Record<string, unknown>;
+  isObject: boolean;
+  /** "status" and "Status" are both present with different values: malformed. */
+  statusConflict: boolean;
+}
+
+/** V1.5 names the field "Status" in its attribute table but the sample uses "status": both are accepted. */
+export function readCallbackFields(body: unknown): CallbackFields {
+  const isObject = isPlainObject(body);
+  const received = isObject ? (body as Record<string, unknown>) : {};
+  const statusConflict =
+    received.status !== undefined &&
+    received.Status !== undefined &&
+    received.status !== received.Status;
+  const withStatus =
+    received.status === undefined && received.Status !== undefined
+      ? { ...received, status: received.Status }
+      : received;
+  return { received, fields: withSystemIdAsText(withStatus), isObject, statusConflict };
+}
+
+/**
+ * systemId under another spelling (systemID, SystemId, system_id) or as a number (a CIF without its leading zeros)
+ * is taken as text; correlation then also tries the CIF without leading zeros.
+ */
+function withSystemIdAsText(fields: Record<string, unknown>): Record<string, unknown> {
+  const idKey = Object.keys(fields).find((k) => /^system_?id$/i.test(k));
+  if (idKey === undefined) return fields;
+  const idValue = fields[idKey];
+  if (typeof idValue === 'number' && Number.isInteger(idValue)) {
+    return { ...fields, systemId: String(idValue) };
+  }
+  return idKey === 'systemId' ? fields : { ...fields, systemId: idValue };
+}
+
+/** The safe technical fields of a callback kept in its audit row (never the payload). */
+function auditEcho(receivedAt: Date, fields: Record<string, unknown>): NewWebhookEvent {
+  return {
+    receivedAt,
+    systemId: asString(fields.systemId),
+    incomingStatus: asString(fields.status),
+    incomingCustomerId:
+      typeof fields.customerId === 'number' && Number.isInteger(fields.customerId)
+        ? fields.customerId
+        : null,
+    systemName: asString(fields.systemName),
+    serviceType: asString(fields.ServiceType),
+  };
+}
+
+/** Diagnostics of a refused Authorization header without the secret: the scheme word and the length. */
+function authorizationShape(header: string | string[] | undefined): {
+  authorizationScheme: string | null;
+  credentialLength: number;
+} {
+  const value = typeof header === 'string' ? header.trim() : '';
+  if (value === '') return { authorizationScheme: null, credentialLength: 0 };
+  const [scheme, ...rest] = value.split(/\s+/);
+  if (rest.length === 0)
+    return { authorizationScheme: '(no scheme)', credentialLength: scheme.length };
+  return { authorizationScheme: scheme, credentialLength: rest.join(' ').length };
+}
 
 /**
  * Processes a REIS /customerStatus callback:
@@ -71,100 +140,32 @@ export class CustomerStatusService {
     if (!(await this.authorized(request))) return this.auditSecurityRejection(receivedAt, request);
 
     // 2. Validate the callback.
-    const body = request.body;
-    const isObject = isPlainObject(body);
-    const received = isObject ? (body as Record<string, unknown>) : {};
-    // V1.5 names the field "Status" in its attribute table but the sample uses "status": accept
-    // both. Both present with different values is malformed.
-    const statusConflict =
-      received.status !== undefined &&
-      received.Status !== undefined &&
-      received.status !== received.Status;
-    const withStatus =
-      received.status === undefined && received.Status !== undefined
-        ? { ...received, status: received.Status }
-        : received;
-    // systemId under another spelling (systemID, SystemId, system_id) or as a number (a CIF without its
-    // leading zeros): taken as text; correlation then also tries the CIF without leading zeros.
-    const idKey = Object.keys(withStatus).find((k) => /^system_?id$/i.test(k));
-    const idValue = idKey === undefined ? undefined : withStatus[idKey];
-    let raw: Record<string, unknown> =
-      typeof idValue === 'number' && Number.isInteger(idValue)
-        ? { ...withStatus, systemId: String(idValue) }
-        : idKey !== undefined && idKey !== 'systemId'
-          ? { ...withStatus, systemId: idValue }
-          : withStatus;
-    // REIS UAT sends no systemId (20/11/2026): { _hash, status, customerId, systemName, ServiceType,
-    // businessKey }. The case is then found by the REIS customer id we stored from the onboarding answer.
-    if (raw.systemId === undefined && isObject) {
-      const reisCustomerId = toInt(raw.customerId) ?? toInt(raw.businessKey);
-      const known =
-        reisCustomerId === null ? null : await this.cases.findByReisCustomerId(reisCustomerId);
-      if (known?.reisSystemId) {
-        raw = { ...raw, systemId: known.reisSystemId, customerId: reisCustomerId };
-      }
-    }
-    const errors =
-      isObject && !statusConflict
-        ? await validate(plainToInstance(CustomerStatusDto, raw), { forbidUnknownValues: true })
-        : [{ property: statusConflict ? 'status' : 'body' }];
-
-    const safeCustomerId =
-      typeof raw.customerId === 'number' && Number.isInteger(raw.customerId)
-        ? raw.customerId
-        : null;
-    const echo = {
-      receivedAt,
-      systemId: asString(raw.systemId),
-      incomingStatus: asString(raw.status),
-      incomingCustomerId: safeCustomerId,
-      systemName: asString(raw.systemName),
-      serviceType: asString(raw.ServiceType),
-    };
-
-    if (errors.length > 0) {
-      // Which fields failed (names only, never values), e.g. INVALID_PAYLOAD:ServiceType,customerId
-      const detailCode = `INVALID_PAYLOAD:${errors.map((e) => e.property).join(',')}`.slice(0, 100);
-      const event = await this.events.start({ ...echo, detailCode });
-      const done = await this.events.complete(event.eventId, {
-        processingResult: 'INVALID',
-        detailCode,
-      });
-      this.logger.warn({
-        event: 'customerStatus.invalid',
-        eventId: done.eventId,
-        fields: errors.map((e) => e.property),
-        received: Object.keys(received),
-      });
-      return this.finish(done, 'INVALID');
-    }
+    const callback = readCallbackFields(request.body);
+    const fields = callback.isObject
+      ? await this.withSystemIdFromReisCustomerId(callback.fields)
+      : callback.fields;
+    const invalid = await this.invalidFieldNames(callback, fields);
+    const echo = auditEcho(receivedAt, fields);
+    if (invalid.length > 0) return this.auditInvalid(echo, invalid, callback.received);
 
     // 3. Audit before acting, so an interrupted run stays visible as PROCESSING.
     const event = await this.events.start(echo);
 
     // 4. Correlate by systemId and apply the final status idempotently.
-    const dto = plainToInstance(CustomerStatusDto, raw);
+    const dto = plainToInstance(CustomerStatusDto, fields);
     const applied = await this.cases.applyFinalStatus(dto.systemId, dto.status, dto.customerId);
-    const kycCase = applied.kycCase;
-    const caseId = kycCase?.internalId ?? null;
-
-    switch (applied.outcome) {
-      case 'APPLIED':
-        return this.afterApplied(event, kycCase as KycCase, dto);
-      case 'DUPLICATE':
-      case 'CONFLICT':
-      case 'UNKNOWN_CASE':
-      case 'INCONSISTENT_STATE':
-      case 'RECONCILIATION_REQUIRED': // DELIVERY_UNCERTAIN case: audited, nothing applied, no FLEXCUBE call
-      case 'CUSTOMER_ID_MISMATCH': {
-        const done = await this.events.complete(event.eventId, {
-          processingResult: applied.outcome,
-          kycCaseInternalId: caseId,
-          detailCode: applied.outcome,
-        });
-        return this.finish(done, applied.outcome, caseId);
-      }
+    if (applied.outcome === 'APPLIED') {
+      return this.afterApplied(event, applied.kycCase as KycCase, dto);
     }
+    // Nothing applied (duplicate, conflict, unknown case, identity mismatch, inconsistent state, or an uncertain
+    // delivery that needs reconciliation): audited, no FLEXCUBE call.
+    const caseId = applied.kycCase?.internalId ?? null;
+    const done = await this.events.complete(event.eventId, {
+      processingResult: applied.outcome,
+      kycCaseInternalId: caseId,
+      detailCode: applied.outcome,
+    });
+    return this.finish(done, applied.outcome, caseId);
   }
 
   /**
@@ -191,20 +192,67 @@ export class CustomerStatusService {
 
   // ---- helpers ---------------------------------------------------------------------------
 
+  /**
+   * REIS UAT sends no systemId (20/11/2026): { _hash, status, customerId, systemName, ServiceType, businessKey }.
+   * The case is then found by the REIS customer id stored from the onboarding answer.
+   */
+  private async withSystemIdFromReisCustomerId(
+    fields: Record<string, unknown>,
+  ): Promise<Record<string, unknown>> {
+    if (fields.systemId !== undefined) return fields;
+    const reisCustomerId = toInt(fields.customerId) ?? toInt(fields.businessKey);
+    const known =
+      reisCustomerId === null ? null : await this.cases.findByReisCustomerId(reisCustomerId);
+    return known?.reisSystemId
+      ? { ...fields, systemId: known.reisSystemId, customerId: reisCustomerId }
+      : fields;
+  }
+
+  /** Names of the fields that fail validation (never their values). */
+  private async invalidFieldNames(
+    callback: CallbackFields,
+    fields: Record<string, unknown>,
+  ): Promise<string[]> {
+    if (!callback.isObject || callback.statusConflict) {
+      return [callback.statusConflict ? 'status' : 'body'];
+    }
+    const errors = await validate(plainToInstance(CustomerStatusDto, fields), {
+      forbidUnknownValues: true,
+    });
+    return errors.map((e) => e.property);
+  }
+
+  /** An invalid callback: the detail code names the failed fields, e.g. INVALID_PAYLOAD:ServiceType,customerId. */
+  private async auditInvalid(
+    echo: NewWebhookEvent,
+    invalid: string[],
+    received: Record<string, unknown>,
+  ): Promise<CustomerStatusOutcome> {
+    const detailCode = `INVALID_PAYLOAD:${invalid.join(',')}`.slice(0, 100);
+    const event = await this.events.start({ ...echo, detailCode });
+    const done = await this.events.complete(event.eventId, {
+      processingResult: 'INVALID',
+      detailCode,
+    });
+    this.logger.warn({
+      event: 'customerStatus.invalid',
+      eventId: done.eventId,
+      fields: invalid,
+      received: Object.keys(received),
+    });
+    return this.finish(done, 'INVALID');
+  }
+
   private async auditSecurityRejection(
     receivedAt: Date,
     request: Pick<CustomerStatusRequest, 'headers' | 'remoteAddress'>,
   ): Promise<CustomerStatusOutcome> {
     // Diagnostics without the secret: who called, which header names, the auth scheme word and the length.
-    const auth = request.headers['authorization'];
-    const value = typeof auth === 'string' ? auth.trim() : '';
-    const [scheme, ...rest] = value.split(/\s+/);
     this.logger.warn({
       event: 'customerStatus.securityRejected',
       remoteAddress: request.remoteAddress,
       headerNames: Object.keys(request.headers),
-      authorizationScheme: value === '' ? null : rest.length > 0 ? scheme : '(no scheme)',
-      credentialLength: value === '' ? 0 : (rest.length > 0 ? rest.join(' ') : scheme).length,
+      ...authorizationShape(request.headers['authorization']),
     });
     const event = await this.events.start({
       receivedAt,

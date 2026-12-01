@@ -42,7 +42,6 @@ import {
 } from '../src/reis/reis-response.parser';
 import { ReisFinalStatus, ReisOnboardingStatus } from '../src/reis/reis-status';
 import {
-  ReisApplicationError,
   ReisAuthenticationError,
   ReisClientError,
   ReisHttpStatusError,
@@ -54,6 +53,11 @@ import {
 
 const { FAILED_RETRYABLE, FAILED_PERMANENT, DELIVERY_UNCERTAIN, VALIDATION_FAILED } =
   KycRequestStatus;
+
+/** A REIS client error of a category added after this classifier was written. */
+class FutureReisError extends ReisClientError {
+  readonly category = 'FUTURE_CATEGORY' as unknown as ReisClientError['category'];
+}
 
 describe('classifyReisFailure', () => {
   const cases: [string, ReisClientError, Omit<FailureClassification, 'message'>, string][] = [
@@ -248,15 +252,18 @@ describe('classifyReisFailure', () => {
       'REIS searchOnboardCustomer returned an unsupported status',
     ],
     [
-      'onboarding application error (any other category)',
-      new ReisApplicationError('searchOnboardCustomer', { errorMessage: 'free text' }),
+      'onboarding failure of a category this code does not know yet',
+      new FutureReisError(
+        'searchOnboardCustomer',
+        'REIS searchOnboardCustomer failed in a new way',
+      ),
       {
         stage: 'REIS_ONBOARDING',
         code: 'REIS_ONBOARDING_FAILED',
         persist: DELIVERY_UNCERTAIN,
         requestMayHaveReachedReis: true,
       },
-      'REIS searchOnboardCustomer reported an application error',
+      'REIS searchOnboardCustomer failed in a new way',
     ],
   ];
 

@@ -10,17 +10,6 @@ import {
 } from './kyc-case';
 import { KycRequestStatus } from '../common/kyc-status';
 
-/** Options of IKycCaseRepository.reopenForAmendment. */
-export interface AmendmentOptions {
-  /**
-   * Hold the next revision of an identity for this long after the previous final decision (0 / absent =
-   * no hold, the historical behavior). See the quiet-period note in the TypeORM implementation.
-   */
-  quietPeriodMs?: number;
-  /** Clock for tests. */
-  now?: Date;
-}
-
 /**
  * Statuses of a submission the poller may send again for the same revision: REIS never answered it
  * (validation failure, temporary failure, unknown outcome, or the process stopped during the call).
@@ -84,7 +73,6 @@ export interface IKycCaseRepository {
     internalId: string,
     seqNo: number,
     customerType: CustomerType,
-    options?: AmendmentOptions,
   ): Promise<KycCase | null>;
   /** The REIS outcome is unknown: status DELIVERY_UNCERTAIN, error recorded, retryCount unchanged. */
   recordDeliveryUncertain(internalId: string, error: CaseError): Promise<KycCase>;

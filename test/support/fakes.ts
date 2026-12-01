@@ -147,10 +147,6 @@ export class InMemoryReferenceMappings implements IReferenceMappingRepository {
     return created;
   }
 
-  async list(type?: ReferenceMappingType): Promise<ReferenceMappingEntry[]> {
-    return this.rows.filter((r) => type === undefined || r.mappingType === type);
-  }
-
   private entry(input: ReferenceMappingInput): ReferenceMappingEntry {
     const now = new Date();
     return {

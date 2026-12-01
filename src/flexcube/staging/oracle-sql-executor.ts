@@ -1,6 +1,6 @@
 import { OnModuleDestroy } from '@nestjs/common';
 import type { Pool } from 'oracledb';
-import { IFlexcubeSqlExecutor, SqlBinds, SqlRow } from './flexcube-staging';
+import { IFlexcubeSqlExecutor, isOracleIdentifier, SqlBinds, SqlRow } from './flexcube-staging';
 import { assertValidBinds } from './sql-binds';
 
 export interface FlexcubeDbConfig {
@@ -17,7 +17,7 @@ export interface FlexcubeDbConfig {
 
 /** A plain Oracle identifier only (letters, digits, _ $ #), never anything else. */
 export function assertSafeSchema(schema: string): string {
-  if (!/^[A-Za-z][A-Za-z0-9_$#]{0,127}$/.test(schema)) {
+  if (!isOracleIdentifier(schema)) {
     throw new Error('FLEXCUBE_DB_SCHEMA is not a valid Oracle schema name');
   }
   return schema;

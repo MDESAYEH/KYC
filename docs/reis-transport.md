@@ -64,7 +64,6 @@ Relations are not separate calls: they are the `relations` array of the main req
 | `ReisMalformedResponseError` | MALFORMED_RESPONSE | Empty/invalid JSON, wrong shape, missing/blank token, missing status, wrong field types |
 | `ReisUnsupportedStatusError` | UNSUPPORTED_STATUS | Status outside CLEAN/PENDING/REJECT |
 | `ReisConfigError` | (startup) | Invalid REIS configuration; names variables only |
-| `ReisApplicationError` | APPLICATION_ERROR | **Reserved** for a future confirmed REIS application-error contract; nothing raises it today |
 
 ## Retry policy
 The clients **never retry** and `requestMayHaveReachedReis` is diagnostic metadata. Errors are only classified; the trigger poller decides whether a revision is sent again (`docs/flexcube-sync.md`).

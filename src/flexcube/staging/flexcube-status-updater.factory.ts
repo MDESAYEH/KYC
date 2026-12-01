@@ -51,6 +51,8 @@ export function createFlexcubeStatusUpdater(
       'The FLEXCUBE database (FLEXCUBE_DB_*) must be configured in production',
     );
   }
-  logger.warn('FLEXCUBE database not configured: final statuses go to the in-memory MOCK updater.');
+  logger.warn(
+    'FLEXCUBE database not configured: final statuses are only logged by the MOCK updater.',
+  );
   return new MockFlexcubeStatusUpdater();
 }

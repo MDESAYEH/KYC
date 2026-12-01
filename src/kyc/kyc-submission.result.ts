@@ -55,10 +55,21 @@ export interface SubmissionFailed {
 export type KycSubmissionResult = SubmissionOnboarded | SubmissionDuplicate | SubmissionFailed;
 
 /**
+ * REIS' onboarding answer as the local case keeps it, written to a staging RESPONSE. The poller's SQL reads the
+ * `"status":"PENDING"` fragment of it (staging-response-markers.ts): keep the field names.
+ */
+export interface RestoredReisAnswer {
+  status: ReisOnboardingStatus | null;
+  riskCalculationId: string | null;
+  reisId: string | null;
+  restoredFromCase: true;
+}
+
+/**
  * REIS' onboarding answer as the local case keeps it, for a staging row that lost its own answer (the row was
  * recreated, or only says {"duplicate":...}). Identifiers and the status only, never REIS free text.
  */
-export function reisAnswerFromCase(kycCase: KycCase): object {
+export function reisAnswerFromCase(kycCase: KycCase): RestoredReisAnswer {
   return {
     status: kycCase.reisOnboardingStatus,
     riskCalculationId: kycCase.riskCalculationId,

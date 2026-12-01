@@ -1,5 +1,5 @@
 import { loadConfiguration } from '../config/configuration';
-import { loadEnvFile } from '../config/load-env-file';
+import { runCli } from '../config/run-cli';
 import { backupSqlite } from './sqlite-backup';
 
 /**
@@ -8,7 +8,6 @@ import { backupSqlite } from './sqlite-backup';
  * safe while the service is running. Never overwrites; prints size, SHA-256 and the integrity result.
  */
 async function main(): Promise<void> {
-  loadEnvFile();
   const destination = process.argv[2];
   if (!destination) throw new Error('Usage: npm run backup:sqlite -- <destination-file>');
   const config = loadConfiguration();
@@ -19,7 +18,4 @@ async function main(): Promise<void> {
   console.log(JSON.stringify(result, null, 2));
 }
 
-main().catch((err: unknown) => {
-  console.error(err instanceof Error ? err.message : 'backup failed');
-  process.exit(1);
-});
+runCli(main, (error) => (error instanceof Error ? error.message : 'backup failed'));

@@ -10,7 +10,7 @@ import { ReferenceMappingType } from '../mapping/reference-mapping';
  * mapping type below (and add that type to ReferenceMappingType); the transformer needs no change
  * and no mapping data is duplicated.
  */
-export const COUNTRY_MAPPING_TYPE = ReferenceMappingType.NATIONALITY;
+const COUNTRY_MAPPING_TYPE = ReferenceMappingType.NATIONALITY;
 
 /** The country-valued positions in the REIS payload, each resolvable through its own mapping type. */
 export type CountryField =
@@ -21,13 +21,10 @@ export type CountryField =
 
 export type CountryMappingTypes = Readonly<Record<CountryField, ReferenceMappingType>>;
 
-/** PROVISIONAL default: one source list (NATIONALITY) for every country field. */
-export const DEFAULT_COUNTRY_MAPPING_TYPES: CountryMappingTypes = Object.freeze({
+/** The mapping type of each country field. PROVISIONAL: one source list (NATIONALITY) for all of them. */
+export const COUNTRY_MAPPING_TYPES: CountryMappingTypes = Object.freeze({
   NATIONALITY: COUNTRY_MAPPING_TYPE,
   CITIZENSHIP: COUNTRY_MAPPING_TYPE,
   INCORPORATION_COUNTRY: COUNTRY_MAPPING_TYPE,
   OPERATION_COUNTRY: COUNTRY_MAPPING_TYPE,
 });
-
-/** Optional DI token to override the per-field mapping types (not bound by default). */
-export const COUNTRY_MAPPING_TYPES = Symbol('CountryMappingTypes');

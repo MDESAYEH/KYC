@@ -1,4 +1,3 @@
-import { ReisOnboardingStatus } from './reis-status';
 import { ReisHttpErrorResponseDetails } from './reis-error-response';
 
 export type ReisOperation = 'authenticate' | 'searchOnboardCustomer';
@@ -9,8 +8,7 @@ export type ReisErrorCategory =
   | 'NETWORK'
   | 'HTTP_STATUS'
   | 'MALFORMED_RESPONSE'
-  | 'UNSUPPORTED_STATUS'
-  | 'APPLICATION_ERROR';
+  | 'UNSUPPORTED_STATUS';
 
 /**
  * Base class of every REIS client/transport failure. The clients only CLASSIFY and report;
@@ -120,31 +118,5 @@ export class ReisUnsupportedStatusError extends ReisClientError {
   constructor(operation: ReisOperation, receivedStatus: string, correlationId?: string) {
     super(operation, `REIS ${operation} returned an unsupported status`, correlationId);
     this.receivedStatus = receivedStatus.slice(0, 50);
-  }
-}
-
-/** Details REIS returned alongside an errorMessage (only documented fields). */
-export interface ReisOnboardingErrorDetails {
-  /** Present only if it was a recognized status. */
-  status?: ReisOnboardingStatus;
-  riskCalculationId?: string | number | null;
-  reisId?: string | number | null;
-  instruction?: string | null;
-  errorMessage: string;
-}
-
-/**
- * RESERVED for a future, confirmed REIS application-error contract. Nothing raises it today:
- * a response with a valid status (including REJECT) and an `errorMessage` is a normal result.
- * The text lives in `details.errorMessage`, deliberately NOT in Error.message.
- */
-export class ReisApplicationError extends ReisClientError {
-  readonly category = 'APPLICATION_ERROR' as const;
-  constructor(
-    operation: ReisOperation,
-    readonly details: ReisOnboardingErrorDetails,
-    correlationId?: string,
-  ) {
-    super(operation, `REIS ${operation} reported an application error`, correlationId);
   }
 }

@@ -4,6 +4,7 @@ import {
   isUniqueViolation,
   OWN_MSGID_PATTERN,
   StagingFinalStatus,
+  StagingFinalWord,
 } from './flexcube-staging';
 import {
   AWAITING_FINAL_STATUS_MARKER,
@@ -187,7 +188,7 @@ export class StagingSubmissionRepository {
       request?: object;
       response?: object;
       /** REIS_FINAL_STATUS to write unless one is already stored (PENDING, or a decision restored from the case). */
-      finalStatus?: string;
+      finalStatus?: StagingFinalWord;
     },
   ): Promise<void> {
     await this.finish(key, outcome.status, outcome, outcome.status === StagingProcessStatus.ERROR);
@@ -256,7 +257,7 @@ export class StagingSubmissionRepository {
   private async finish(
     key: StagingKey,
     target: string,
-    data: { request?: object; response?: object; finalStatus?: string },
+    data: { request?: object; response?: object; finalStatus?: StagingFinalWord },
     countAttempt: boolean,
   ): Promise<void> {
     const set = ['PROCESS_STATUS = :targetStatus'];

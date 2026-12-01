@@ -15,7 +15,6 @@ import {
   KycCaseNotFoundError,
 } from '../../src/persistence/persistence.errors';
 import {
-  AmendmentOptions,
   IKycCaseRepository,
   RETRYABLE_STATUSES,
 } from '../../src/persistence/persistence.interfaces';
@@ -195,10 +194,8 @@ export class InMemoryKycCaseRepository implements IKycCaseRepository {
     internalId: string,
     seqNo: number,
     customerType: CustomerType,
-    options: AmendmentOptions = {},
   ): Promise<KycCase | null> {
     this.calls.push('reopenForAmendment');
-    if ((options.quietPeriodMs ?? 0) > 0) throw new Error('quiet period is not modelled here');
     const current = this.cases.get(internalId);
     const closed =
       current !== undefined &&

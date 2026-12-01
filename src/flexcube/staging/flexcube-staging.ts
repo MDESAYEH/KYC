@@ -29,8 +29,11 @@ export const StagingFinalStatus = {
   BLOCKED: 'BLOCKED',
 } as const;
 
+/** One of the words FLEXCUBE reads in REIS_FINAL_STATUS. */
+export type StagingFinalWord = (typeof StagingFinalStatus)[keyof typeof StagingFinalStatus];
+
 /** REIS CUSTOMER -> CLEAN, BLOCKED -> BLOCKED. Anything else is never mapped. */
-export function toStagingFinalStatus(status: ReisFinalStatus): string {
+export function toStagingFinalStatus(status: ReisFinalStatus): StagingFinalWord {
   switch (status) {
     case ReisFinalStatus.CUSTOMER:
       return StagingFinalStatus.CLEAN;
@@ -48,7 +51,7 @@ export function toStagingFinalStatus(status: ReisFinalStatus): string {
 export function stagingWordFor(
   finalStatus: ReisFinalStatus | null,
   onboardingStatus: ReisOnboardingStatus | null,
-): string | undefined {
+): StagingFinalWord | undefined {
   if (finalStatus !== null) return toStagingFinalStatus(finalStatus);
   if (onboardingStatus === ReisOnboardingStatus.PENDING) return StagingFinalStatus.PENDING;
   const immediate =
@@ -79,9 +82,21 @@ export const OWN_MSGID_PATTERN = '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 /** Default column holding the key-person type (I / C); Finexta may name it differently on UAT. */
 export const DEFAULT_KEYPERSON_TYPE_COLUMN = 'KYC_KEYPERSON_TYPE';
 
+/** A plain Oracle identifier: a letter, then letters, digits, _ $ # (128 characters at most). */
+const ORACLE_IDENTIFIER = '[A-Za-z][A-Za-z0-9_$#]{0,127}';
+const PLAIN_IDENTIFIER = new RegExp(`^${ORACLE_IDENTIFIER}$`);
+const QUALIFIED_IDENTIFIER = new RegExp(`^${ORACLE_IDENTIFIER}(\\.${ORACLE_IDENTIFIER})?$`);
+
+/** A plain Oracle identifier (column, schema): the only text ever placed into SQL besides binds. */
+export const isOracleIdentifier = (name: string): boolean => PLAIN_IDENTIFIER.test(name);
+
+/** A plain Oracle identifier, optionally schema-qualified (table). */
+export const isQualifiedOracleIdentifier = (name: string): boolean =>
+  QUALIFIED_IDENTIFIER.test(name);
+
 /** Only a plain Oracle column identifier may be used as the key-person type column. */
 export function assertSafeColumnName(name: string): string {
-  if (!/^[A-Za-z][A-Za-z0-9_$#]{0,127}$/.test(name)) {
+  if (!isOracleIdentifier(name)) {
     throw new Error('FLEXCUBE_KEYPERSON_TYPE_COLUMN is not a valid Oracle column name');
   }
   return name;
@@ -90,7 +105,7 @@ export const FLEXCUBE_SQL_EXECUTOR = Symbol('IFlexcubeSqlExecutor');
 
 /** Only plain Oracle identifiers (optionally schema-qualified) may be used as the table name. */
 export function assertSafeTableName(name: string): string {
-  if (!/^[A-Za-z][A-Za-z0-9_$#]{0,127}(\.[A-Za-z][A-Za-z0-9_$#]{0,127})?$/.test(name)) {
+  if (!isQualifiedOracleIdentifier(name)) {
     throw new Error('FLEXCUBE_STAGING_TABLE is not a valid Oracle table name');
   }
   return name;
