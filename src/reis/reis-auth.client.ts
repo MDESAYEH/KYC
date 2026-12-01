@@ -3,10 +3,12 @@ import { parseAuthResponse, parseJsonBody } from './reis-response.parser';
 import { REIS_PATHS } from './reis.constants';
 import { ReisAuthRequest } from './dto/reis-auth.dto';
 import { REIS_CONFIG, ReisConfig } from './reis.config';
-import { ReisAuthenticationError, ReisHttpStatusError } from './reis.errors';
-import { summarizeReisHttpErrorResponse } from './reis-error-response';
 import { IReisAuthClient } from './reis.interfaces';
-import { ReisCallContext, ReisHttpTransport } from './transport/reis-http.transport';
+import {
+  assertSuccessfulResponse,
+  ReisCallContext,
+  ReisHttpTransport,
+} from './transport/reis-http.transport';
 
 /**
  * POST {base}/xauth/authenticate/ with user_name/password from configuration; returns the
@@ -31,18 +33,7 @@ export class ReisAuthClient implements IReisAuthClient {
       {},
       context,
     );
-
-    if (res.status === 401 || res.status === 403) {
-      throw new ReisAuthenticationError('authenticate', res.status, correlationId);
-    }
-    if (res.status < 200 || res.status >= 300) {
-      throw new ReisHttpStatusError(
-        'authenticate',
-        res.status,
-        correlationId,
-        summarizeReisHttpErrorResponse(res.body, res.contentType),
-      );
-    }
+    assertSuccessfulResponse('authenticate', res, correlationId);
 
     const token = parseAuthResponse(
       parseJsonBody(res.body, 'authenticate', correlationId),

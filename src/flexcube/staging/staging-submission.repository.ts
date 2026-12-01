@@ -5,6 +5,13 @@ import {
   OWN_MSGID_PATTERN,
   StagingFinalStatus,
 } from './flexcube-staging';
+import {
+  AWAITING_FINAL_STATUS_MARKER,
+  DUPLICATE_ONLY_MARKER,
+  PENDING_ANSWER_MARKER,
+  RECHECK_MARKER_BINDS,
+  recheckMarkerCondition,
+} from './staging-response-markers';
 
 /** PROCESS_STATUS values agreed with Finexta. */
 export enum StagingProcessStatus {
@@ -91,24 +98,18 @@ export class StagingSubmissionRepository {
    * the markers). Also N -> W for such a row whose earlier recheck claim recoverStale handed back. RETRY_COUNT
    * restarts at 0.
    */
-  async reclaimFailed(
-    key: StagingKey,
-    markers: readonly [string, string, string],
-  ): Promise<boolean> {
+  async reclaimFailed(key: StagingKey): Promise<boolean> {
     const { rowsAffected } = await this.db.execute(
       `UPDATE ${this.table} SET PROCESS_STATUS = :targetStatus, REQ_DATE = SYSDATE, RETRY_COUNT = 0 ` +
         `WHERE KYC_REF_NO = :kycRefNo AND SEQ_NO = :seqNo ` +
         `AND PROCESS_STATUS IN (:sourceStatus, :recoveredStatus) ` +
-        `AND (INSTR(RESPONSE, :validationMarker) > 0 OR INSTR(RESPONSE, :rejectedMarker) > 0 ` +
-        `OR INSTR(RESPONSE, :refusedAgainMarker) > 0)`,
+        `AND ${recheckMarkerCondition('RESPONSE')}`,
       {
         ...key,
         targetStatus: this.inProgress,
         sourceStatus: StagingProcessStatus.ERROR,
         recoveredStatus: StagingProcessStatus.NEW,
-        validationMarker: markers[0],
-        rejectedMarker: markers[1],
-        refusedAgainMarker: markers[2],
+        ...RECHECK_MARKER_BINDS,
       },
     );
     return rowsAffected === 1;
@@ -145,8 +146,8 @@ export class StagingSubmissionRepository {
         ...key,
         pendingStatus: StagingFinalStatus.PENDING,
         doneStatus: StagingProcessStatus.SUCCESS,
-        pendingAnswer: '"status":"PENDING"',
-        awaitingAnswer: '"duplicate":"AWAITING_FINAL_STATUS"',
+        pendingAnswer: PENDING_ANSWER_MARKER,
+        awaitingAnswer: AWAITING_FINAL_STATUS_MARKER,
       },
     );
     return rowsAffected === 1;
@@ -162,7 +163,7 @@ export class StagingSubmissionRepository {
         ...key,
         responseJson: JSON.stringify(response),
         doneStatus: StagingProcessStatus.SUCCESS,
-        duplicateMarker: '{"duplicate":',
+        duplicateMarker: DUPLICATE_ONLY_MARKER,
       },
     );
     return rowsAffected === 1;

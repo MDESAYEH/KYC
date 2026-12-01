@@ -3,7 +3,14 @@ import { Inject, Injectable, Logger } from '@nestjs/common';
 import { REIS_HEADERS } from '../reis.constants';
 import { REIS_CONFIG, ReisConfig } from '../reis.config';
 import { summarizeReisHttpErrorResponse } from '../reis-error-response';
-import { ReisClientError, ReisNetworkError, ReisOperation, ReisTimeoutError } from '../reis.errors';
+import {
+  ReisAuthenticationError,
+  ReisClientError,
+  ReisHttpStatusError,
+  ReisNetworkError,
+  ReisOperation,
+  ReisTimeoutError,
+} from '../reis.errors';
 
 export interface ReisCallContext {
   /** Optional caller-supplied id, echoed in logs and errors. Never a customer identifier by contract. */
@@ -16,6 +23,30 @@ export interface ReisRawResponse {
   body: string;
   /** Normalized Content-Type response header, when supplied by REIS. */
   contentType?: string;
+}
+
+const isSuccessStatus = (status: number): boolean => status >= 200 && status < 300;
+
+/**
+ * A 2xx answer passes. 401 / 403 -> ReisAuthenticationError (REIS refused the credentials or the token); any other
+ * status -> ReisHttpStatusError with a bounded, redacted diagnostic of the body (never the raw body).
+ */
+export function assertSuccessfulResponse(
+  operation: ReisOperation,
+  res: ReisRawResponse,
+  correlationId?: string,
+): void {
+  if (res.status === 401 || res.status === 403) {
+    throw new ReisAuthenticationError(operation, res.status, correlationId);
+  }
+  if (!isSuccessStatus(res.status)) {
+    throw new ReisHttpStatusError(
+      operation,
+      res.status,
+      correlationId,
+      summarizeReisHttpErrorResponse(res.body, res.contentType),
+    );
+  }
 }
 
 /** Failures that happen before any request can reach REIS (nothing was sent/processed). */
@@ -85,7 +116,7 @@ export class ReisHttpTransport {
         durationMs: Date.now() - started,
         correlationId: context.correlationId,
       });
-      if (res.status < 200 || res.status >= 300) {
+      if (!isSuccessStatus(res.status)) {
         this.logErrorResponse(
           operation,
           res.status,

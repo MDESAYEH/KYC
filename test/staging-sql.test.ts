@@ -5,14 +5,16 @@ import { loadConfiguration } from '../src/config/configuration';
 import { MockFlexcubeStatusUpdater } from '../src/flexcube/mock-flexcube-status-updater';
 import {
   CustomerTriggerSource,
-  RECHECK_MARKERS,
-  REFUSED_AGAIN_MARKER,
-  REJECTED_MARKER,
   TRIGGER_ERROR,
   TRIGGER_PICKED,
   TRIGGER_READY,
-  VALIDATION_MARKER,
 } from '../src/flexcube/source/customer-trigger.source';
+import {
+  RECHECK_MARKERS,
+  REFUSED_AGAIN_MARKER,
+  REJECTED_MARKER,
+  VALIDATION_MARKER,
+} from '../src/flexcube/staging/staging-response-markers';
 import {
   FlexcubeKycSource,
   KycDetailsNotFoundError,
@@ -128,7 +130,7 @@ describe('StagingSubmissionRepository SQL (binds checked like OracleSqlExecutor 
   });
 
   it('reclaimFailed: E (or N, a handed-back recheck claim) -> W only with one of the markers, RETRY_COUNT back to 0', async () => {
-    assert.equal(await repo.reclaimFailed(KEY, RECHECK_MARKERS), true);
+    assert.equal(await repo.reclaimFailed(KEY), true);
     assert.equal(
       flat(db.last.sql),
       `UPDATE ${TABLE} SET PROCESS_STATUS = :targetStatus, REQ_DATE = SYSDATE, RETRY_COUNT = 0 ` +

@@ -8,6 +8,7 @@ import {
   CanonicalRelatedPerson,
   CustomerType,
 } from '../canonical';
+import { requireText } from '../canonical/field-guards';
 import {
   InvalidFieldValueError,
   MissingRequiredFieldError,
@@ -83,7 +84,7 @@ export class CanonicalToReisTransformer implements ICanonicalToReisTransformer {
       ? (customer.relatedPersons ?? [])
       : [],
   ): Promise<ReisIndividualOnboardingRequest | ReisCorporateOnboardingRequest> {
-    const systemId = this.text(customer.kycRefNo, 'KYC_REF_NO');
+    const systemId = requireText(customer.kycRefNo, 'KYC_REF_NO');
     const relationEntries = await this.buildRelations(customer, relations);
     if (customer.customerType === CustomerType.INDIVIDUAL) {
       return {
@@ -118,8 +119,8 @@ export class CanonicalToReisTransformer implements ICanonicalToReisTransformer {
       last_name: this.latinName(c.lastName, 'LAST_NAME'),
       cus_birth_date: c.birthDate,
       // Trimmed: FLEXCUBE stores user input as typed (e.g. "Test001 "); REIS matches the user exactly.
-      account_manager_login: this.text(c.accountManagerLogin, 'ACCOUNT_MANAGER_LOGIN').trim(),
-      account_manager_email: this.text(c.accountManagerEmail, 'ACCOUNT_MANAGER_EMAIL').trim(),
+      account_manager_login: requireText(c.accountManagerLogin, 'ACCOUNT_MANAGER_LOGIN').trim(),
+      account_manager_email: requireText(c.accountManagerEmail, 'ACCOUNT_MANAGER_EMAIL').trim(),
       pep: c.pep,
       relation_pep: c.relationPep,
       nationality_customer: nationality,
@@ -168,8 +169,8 @@ export class CanonicalToReisTransformer implements ICanonicalToReisTransformer {
       entity_type: 'PM',
       business_name: this.latinName(c.businessName, 'CRP_BUSINESS_NAME'),
       // Trimmed: FLEXCUBE stores user input as typed (e.g. "Test001 "); REIS matches the user exactly.
-      account_manager_login: this.text(c.accountManagerLogin, 'ACCOUNT_MANAGER_LOGIN').trim(),
-      account_manager_email: this.text(c.accountManagerEmail, 'ACCOUNT_MANAGER_EMAIL').trim(),
+      account_manager_login: requireText(c.accountManagerLogin, 'ACCOUNT_MANAGER_LOGIN').trim(),
+      account_manager_email: requireText(c.accountManagerEmail, 'ACCOUNT_MANAGER_EMAIL').trim(),
       pep: c.pep,
       incorp_country: incorporationCountry,
       // V1.2: corporate nationality is the same value as the country of incorporation.
@@ -217,7 +218,7 @@ export class CanonicalToReisTransformer implements ICanonicalToReisTransformer {
           'does not match the customer KYC_REF_NO',
         );
       }
-      const systemId = this.text(relation.systemId, 'relation.systemId');
+      const systemId = requireText(relation.systemId, 'relation.systemId');
       if (systemId === customer.kycRefNo) {
         throw new InvalidFieldValueError(
           'relation.systemId',
@@ -246,9 +247,9 @@ export class CanonicalToReisTransformer implements ICanonicalToReisTransformer {
   ): Promise<ReisIndividualRelationEntry> {
     const relationshipId = this.relationshipId(r.relationshipId, INDIVIDUAL_RELATION_IDS);
     // Mandatory fields are checked before any mapping lookup or REIS call (field names only).
-    const nid = this.text(r.nid, 'relation.nid');
-    const issueDate = this.text(r.issueDate, 'relation.issue_date');
-    const validUntil = this.text(r.validUntil, 'relation.valid_until');
+    const nid = requireText(r.nid, 'relation.nid');
+    const issueDate = requireText(r.issueDate, 'relation.issue_date');
+    const validUntil = requireText(r.validUntil, 'relation.valid_until');
     const items: ReisIndividualRelationEntry['items'] = {
       entity_type: 'PP',
       first_name: this.latinName(r.firstName, 'relation.first_name'),
@@ -324,7 +325,7 @@ export class CanonicalToReisTransformer implements ICanonicalToReisTransformer {
       out.push(
         await this.refs.resolve(
           ReferenceMappingType.PRODUCT,
-          this.text(code, `PRODUCT_CODE[${n}]`),
+          requireText(code, `PRODUCT_CODE[${n}]`),
         ),
       );
     }
@@ -342,19 +343,13 @@ export class CanonicalToReisTransformer implements ICanonicalToReisTransformer {
 
   // ---- validation helpers ----------------------------------------------------------------
 
-  private text(value: unknown, field: string): string {
-    if (typeof value !== 'string' || value.trim() === '')
-      throw new MissingRequiredFieldError(field);
-    return value;
-  }
-
   /**
    * Names are screened by REIS against lists that are mostly Latin script, and only in the same
    * script: after trimming only A-Z, a-z, space, dot, hyphen and apostrophe are accepted.
    * The error names the field, never the value.
    */
   private latinName(value: unknown, field: string): string {
-    const name = this.text(value, field);
+    const name = requireText(value, field);
     if (!LATIN_NAME.test(name.trim())) {
       throw new InvalidFieldValueError(
         field,

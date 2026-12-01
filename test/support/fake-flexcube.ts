@@ -340,13 +340,13 @@ export class FakeStaging implements StagingPort {
     return this.db.run('staging.release', [key], () => this.move(key, ['W'], 'N'));
   }
 
-  reclaimFailed(key: StagingKey, markers: readonly [string, string, string]): Promise<boolean> {
-    return this.db.run('staging.reclaimFailed', [key, markers], () => {
+  reclaimFailed(key: StagingKey): Promise<boolean> {
+    return this.db.run('staging.reclaimFailed', [key], () => {
       const row = this.db.row(key.kycRefNo, key.seqNo);
       if (
         !row ||
         !['E', 'N'].includes(row.status) ||
-        !markers.some((m) => (row.response ?? '').includes(m))
+        !RECHECK_TEXT.some((m) => (row.response ?? '').includes(m))
       ) {
         return false;
       }

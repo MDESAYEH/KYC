@@ -111,13 +111,7 @@ export async function collectSqlCatalog(opts: CatalogOptions): Promise<CatalogEn
   await step('staging.stillOpen', () => repo.stillOpen(key));
   await step('staging.markPendingAnswer', () => repo.markPendingAnswer(key));
   await step('staging.repairDuplicateResponse', () => repo.repairDuplicateResponse(key, {}));
-  await step('staging.reclaimFailed', () =>
-    repo.reclaimFailed(key, [
-      '"stage":"VALIDATION"',
-      '"error":"REIS_ONBOARDING_HTTP_ERROR"',
-      '"duplicate":"PREVIOUS_ATTEMPT_FAILED"',
-    ]),
-  );
+  await step('staging.reclaimFailed', () => repo.reclaimFailed(key));
   await step('staging.unclaimFailed', () => repo.unclaimFailed(key));
   await step('staging.scheduleRetry', () => repo.scheduleRetry(key, { request: {}, response: {} }));
   await step('staging.scheduleRetry (response only)', () =>

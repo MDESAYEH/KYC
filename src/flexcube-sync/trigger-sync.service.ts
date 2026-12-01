@@ -2,11 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { Logger } from '@nestjs/common';
 import { KycRequestStatus } from '../common/kyc-status';
 import { oraCode, oracleErrorCode } from '../flexcube/oracle-error';
-import {
-  CustomerTriggerSource,
-  RECHECK_MARKERS,
-  TriggerWork,
-} from '../flexcube/source/customer-trigger.source';
+import { CustomerTriggerSource, TriggerWork } from '../flexcube/source/customer-trigger.source';
 import { FlexcubeKycSource } from '../flexcube/source/flexcube-kyc-source';
 import { InvalidSqlBindsError } from '../flexcube/staging/sql-binds';
 import {
@@ -16,11 +12,14 @@ import {
 } from '../flexcube/staging/staging-submission.repository';
 import { FlexcubeCustomerRequest } from '../flexcube/dto/flexcube-customer.request';
 import { IKycWorkflow } from '../kyc/kyc.interfaces';
-import { DuplicateReason, KycSubmissionResult } from '../kyc/kyc-submission.result';
+import {
+  DuplicateReason,
+  KycSubmissionResult,
+  reisAnswerFromCase,
+} from '../kyc/kyc-submission.result';
 import { requireCif } from '../reis/cif-identity';
 import { ReisOnboardingStatus } from '../reis/reis-status';
-import { StagingFinalStatus, toStagingFinalStatus } from '../flexcube/staging/flexcube-staging';
-import { KycCase } from '../persistence/kyc-case';
+import { StagingFinalStatus, stagingWordFor } from '../flexcube/staging/flexcube-staging';
 
 export interface TriggerSyncSummary {
   found: number;
@@ -69,21 +68,6 @@ export class CifSourcesDisagreeError extends Error {
   constructor() {
     super('CUSTOMER_NO of the KYC details differs from the trigger row');
     this.name = 'CifSourcesDisagreeError';
-  }
-}
-
-/** The REIS_FINAL_STATUS word a case stands for: the final decision, else the onboarding answer. */
-function stagingWordOf(c: KycCase): string | undefined {
-  if (c.finalStatus !== null) return toStagingFinalStatus(c.finalStatus);
-  switch (c.reisOnboardingStatus) {
-    case ReisOnboardingStatus.CLEAN:
-      return StagingFinalStatus.CLEAN;
-    case ReisOnboardingStatus.REJECT:
-      return StagingFinalStatus.BLOCKED;
-    case ReisOnboardingStatus.PENDING:
-      return StagingFinalStatus.PENDING;
-    default:
-      return undefined;
   }
 }
 
@@ -197,7 +181,7 @@ export class TriggerSyncService {
       }
       step = 'claim';
       const got = work.recheck
-        ? await this.staging.reclaimFailed(key, RECHECK_MARKERS)
+        ? await this.staging.reclaimFailed(key)
         : await this.staging.claim(key);
       if (!got) {
         if (work.picked || work.recheck) return { outcome: 'skipped', technical: false };
@@ -364,16 +348,8 @@ export class TriggerSyncService {
         const c = result.kycCase;
         await this.completeWithFinal(
           key,
-          {
-            status: StagingProcessStatus.SUCCESS,
-            response: {
-              status: c.reisOnboardingStatus,
-              riskCalculationId: c.riskCalculationId,
-              reisId: c.reisId,
-              restoredFromCase: true,
-            },
-          },
-          stagingWordOf(c),
+          { status: StagingProcessStatus.SUCCESS, response: reisAnswerFromCase(c) },
+          stagingWordFor(c.finalStatus, c.reisOnboardingStatus),
         );
         return 'sent';
       }

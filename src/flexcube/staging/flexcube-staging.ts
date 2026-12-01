@@ -1,4 +1,8 @@
-import { ReisFinalStatus } from '../../reis/reis-status';
+import {
+  IMMEDIATE_FINAL_STATUS,
+  ReisFinalStatus,
+  ReisOnboardingStatus,
+} from '../../reis/reis-status';
 
 /**
  * FLEXCUBE staging table agreed with Finexta (Abhilash, 03/11/2026), created in UAT1:
@@ -35,6 +39,21 @@ export function toStagingFinalStatus(status: ReisFinalStatus): string {
     default:
       throw new Error(`Unsupported REIS final status "${String(status)}"`);
   }
+}
+
+/**
+ * The REIS_FINAL_STATUS word of what REIS answered: the final decision when one is known, else the onboarding answer
+ * (CLEAN and REJECT are final at once, PENDING waits for the callback). Undefined while REIS has not answered.
+ */
+export function stagingWordFor(
+  finalStatus: ReisFinalStatus | null,
+  onboardingStatus: ReisOnboardingStatus | null,
+): string | undefined {
+  if (finalStatus !== null) return toStagingFinalStatus(finalStatus);
+  if (onboardingStatus === ReisOnboardingStatus.PENDING) return StagingFinalStatus.PENDING;
+  const immediate =
+    onboardingStatus === null ? undefined : IMMEDIATE_FINAL_STATUS[onboardingStatus];
+  return immediate === undefined ? undefined : toStagingFinalStatus(immediate);
 }
 
 /** Minimal SQL port (Oracle in the application, a recorder in the SQL catalog). */

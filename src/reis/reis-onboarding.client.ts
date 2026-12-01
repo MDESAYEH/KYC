@@ -2,10 +2,12 @@ import { Inject, Injectable, Logger } from '@nestjs/common';
 import { ReisOnboardingRequest, ReisOnboardingResponse } from './dto';
 import { parseJsonBody, parseOnboardingResponse } from './reis-response.parser';
 import { REIS_HEADERS, REIS_PATHS } from './reis.constants';
-import { ReisAuthenticationError, ReisHttpStatusError } from './reis.errors';
-import { summarizeReisHttpErrorResponse } from './reis-error-response';
 import { IReisAuthClient, IReisOnboardingClient, REIS_AUTH_CLIENT } from './reis.interfaces';
-import { ReisCallContext, ReisHttpTransport } from './transport/reis-http.transport';
+import {
+  assertSuccessfulResponse,
+  ReisCallContext,
+  ReisHttpTransport,
+} from './transport/reis-http.transport';
 
 /**
  * onboard() = authenticate() -> receive token -> POST searchOnboardCustomer with x-auth-token.
@@ -42,18 +44,7 @@ export class ReisOnboardingClient implements IReisOnboardingClient {
       { [REIS_HEADERS.token]: token },
       context,
     );
-
-    if (res.status === 401 || res.status === 403) {
-      throw new ReisAuthenticationError('searchOnboardCustomer', res.status, correlationId);
-    }
-    if (res.status < 200 || res.status >= 300) {
-      throw new ReisHttpStatusError(
-        'searchOnboardCustomer',
-        res.status,
-        correlationId,
-        summarizeReisHttpErrorResponse(res.body, res.contentType),
-      );
-    }
+    assertSuccessfulResponse('searchOnboardCustomer', res, correlationId);
 
     const response = parseOnboardingResponse(
       parseJsonBody(res.body, 'searchOnboardCustomer', correlationId),
