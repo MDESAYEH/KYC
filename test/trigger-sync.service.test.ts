@@ -59,6 +59,7 @@ const QUERIES = [
   'staging.recoverStale',
   'details.refreshCorporateSupport',
   'trigger.findReady',
+  'trigger.findRevaluations',
   'trigger.findRetryDue',
   'trigger.findRecheckDue',
 ];
@@ -196,6 +197,7 @@ describe('TriggerSyncService: new CIF revision (trigger U)', () => {
         seqNo: 3,
         attempt: 1,
         recheck: false,
+        revaluation: false,
         outcome: 'sent',
       },
     );
@@ -276,16 +278,36 @@ describe('TriggerSyncService: new CIF revision (trigger U)', () => {
     assert.equal(s.workflow.submitted.length, 0);
   });
 
-  it('refuses a KYC whose staging table already holds a HIGHER SEQ_NO (trigger E, nothing staged)', async () => {
+  it("U on a KYC already submitted at a higher SEQ_NO than MOD_NO sends nothing (that submission is the KYC's)", async () => {
     const s = setup();
     newCif(s, CIF, KYC_REF, 3);
-    s.db.addRow({ kycRefNo: KYC_REF, seqNo: 5, status: 'S' });
+    s.db.addRow({ kycRefNo: KYC_REF, seqNo: 5, status: 'S', response: '{"status":"CLEAN"}' });
 
-    assert.deepEqual(await s.service.runOnce(), summary({ found: 1, failed: 1 }));
-    assert.deepEqual(s.afterQueries(), ['trigger.markError']);
-    assert.equal(s.db.trigger(CIF), 'E');
+    assert.deepEqual(await s.service.runOnce(), summary({ found: 1, skipped: 1 }));
+    assert.equal(s.db.trigger(CIF), 'P');
     assert.equal(s.db.row(KYC_REF, 3), undefined);
-    assert.equal(logs.of('flexcube.trigger.refused')[0].reason, 'HIGHER_SEQ_NO_EXISTS');
+    assert.equal(s.workflow.submitted.length, 0);
+    assert.deepEqual(
+      logs.of('flexcube.trigger.alreadySent').map((l) => l.seqNo),
+      [5],
+    );
+  });
+
+  it('U after a CIF modification (higher MOD_NO) of a KYC already sent sends nothing: only R revalues', async () => {
+    const s = setup();
+    newCif(s, CIF, KYC_REF, 2);
+    s.db.addRow({
+      kycRefNo: KYC_REF,
+      seqNo: 1,
+      status: 'S',
+      response: '{"status":"CLEAN"}',
+      finalStatus: 'CLEAN',
+    });
+
+    assert.deepEqual(await s.service.runOnce(), summary({ found: 1, skipped: 1 }));
+    assert.equal(s.db.trigger(CIF), 'P');
+    assert.equal(s.db.row(KYC_REF, 2), undefined);
+    assert.equal(s.workflow.submitted.length, 0);
   });
 
   it('refuses a CIF revision that is not a positive integer (INVALID_CIF_MOD_NO)', async () => {
@@ -1124,6 +1146,146 @@ describe('TriggerSyncService: DUPLICATE answers of the workflow', () => {
   });
 });
 
+describe('TriggerSyncService: revaluation (trigger R)', () => {
+  beforeEach(() => logs.clear());
+
+  function sentClean(s: Setup, seqNo = 1, trigger = 'R') {
+    s.db.addCif(CIF, KYC_REF, { modNo: 1, trigger });
+    s.details.details.set(KYC_REF, detailsOf(KYC_REF));
+    s.db.addRow({
+      kycRefNo: KYC_REF,
+      seqNo,
+      status: 'S',
+      request: '{"old":true}',
+      response: '{"status":"CLEAN"}',
+      finalStatus: 'CLEAN',
+    });
+  }
+
+  it('sends a new submission at the highest SEQ_NO + 1 and keeps the previous one unchanged', async () => {
+    const s = setup();
+    sentClean(s, 2);
+    s.workflow.willReturn(onboarded(ReisOnboardingStatus.CLEAN));
+
+    assert.deepEqual(await s.service.runOnce(), summary({ found: 1, sent: 1 }));
+    assert.deepEqual(s.afterQueries(), [
+      'staging.insertNew',
+      'staging.claim',
+      'details.load',
+      'trigger.markPicked',
+      'workflow.submit',
+      'staging.complete',
+    ]);
+    assert.equal(s.workflow.submitted[0].seqNo, 3);
+    assert.equal(s.db.row(KYC_REF, 3)?.status, 'S');
+    assert.equal(s.db.row(KYC_REF, 2)?.request, '{"old":true}');
+    assert.equal(s.db.row(KYC_REF, 2)?.finalStatus, 'CLEAN');
+    assert.equal(s.db.trigger(CIF), 'P');
+    assert.equal(logs.of('flexcube.trigger.item')[0].revaluation, true);
+  });
+
+  it('revalues a BLOCKED customer too (a block can come from data entered by mistake)', async () => {
+    const s = setup();
+    sentClean(s);
+    const old = s.db.row(KYC_REF, 1);
+    if (old) old.finalStatus = 'BLOCKED';
+    s.workflow.willReturn(onboarded(ReisOnboardingStatus.PENDING));
+
+    assert.deepEqual(await s.service.runOnce(), summary({ found: 1, sent: 1 }));
+    assert.equal(s.db.row(KYC_REF, 2)?.finalStatus, 'PENDING');
+    assert.equal(s.db.row(KYC_REF, 1)?.finalStatus, 'BLOCKED');
+  });
+
+  it("waits while the previous submission is in progress or waiting for REIS' decision", async () => {
+    for (const previous of [
+      { status: 'W' },
+      { status: 'S', finalStatus: 'PENDING' },
+      { status: 'S', finalStatus: null, response: '{"status":"PENDING"}' },
+    ]) {
+      const s = setup();
+      sentClean(s);
+      Object.assign(s.db.row(KYC_REF, 1) as object, previous);
+
+      assert.deepEqual(await s.service.runOnce(), summary({}));
+      assert.equal(s.db.trigger(CIF), 'R');
+      assert.equal(s.db.row(KYC_REF, 2), undefined);
+    }
+  });
+
+  it('a revaluation that fails validation is E and comes back through the recheck', async () => {
+    const s = setup();
+    sentClean(s);
+    s.details.details.set(KYC_REF, new Error('KYC details not found'));
+
+    assert.deepEqual(await s.service.runOnce(), summary({ found: 1, failed: 1 }));
+    assert.equal(s.db.row(KYC_REF, 2)?.status, 'E');
+    assert.match(s.db.row(KYC_REF, 2)?.response ?? '', /"stage":"VALIDATION"/);
+    assert.equal(s.db.trigger(CIF), 'E');
+    assert.equal(s.db.row(KYC_REF, 1)?.status, 'S');
+  });
+
+  it('takes back its own N row when the claim was handed back before the trigger was picked', async () => {
+    const s = setup();
+    sentClean(s);
+    s.db.addRow({ kycRefNo: KYC_REF, seqNo: 2, status: 'N', retryCount: 1 });
+    s.workflow.willReturn(onboarded(ReisOnboardingStatus.CLEAN));
+
+    assert.deepEqual(await s.service.runOnce(), summary({ found: 1, sent: 1 }));
+    assert.equal(s.workflow.submitted[0].seqNo, 2);
+    assert.equal(s.db.row(KYC_REF, 3), undefined);
+    assert.equal(s.db.trigger(CIF), 'P');
+  });
+
+  it('R after a refused or given-up submission (staging E) starts a new one', async () => {
+    const s = setup();
+    sentClean(s);
+    Object.assign(s.db.row(KYC_REF, 1) as object, {
+      status: 'E',
+      finalStatus: null,
+      response: '{"error":"REIS_TIMEOUT","attempts":3}',
+    });
+    s.workflow.willReturn(onboarded(ReisOnboardingStatus.CLEAN));
+
+    assert.deepEqual(await s.service.runOnce(), summary({ found: 1, sent: 1 }));
+    assert.equal(s.workflow.submitted[0].seqNo, 2);
+  });
+});
+
+describe('TriggerSyncService: SCAN_TIME', () => {
+  beforeEach(() => logs.clear());
+
+  it('writes SCAN_TIME right before the send when enabled, never when disabled', async () => {
+    const on = setup({ scanTimeEnabled: true });
+    newCif(on);
+    on.workflow.willReturn(onboarded(ReisOnboardingStatus.CLEAN));
+    await on.service.runOnce();
+    const names = on.afterQueries();
+    assert.equal(names.indexOf('trigger.markScanTime'), names.indexOf('workflow.submit') - 1);
+    assert.ok(on.db.scanTimes.has(CIF));
+
+    const off = setup();
+    newCif(off);
+    off.workflow.willReturn(onboarded(ReisOnboardingStatus.CLEAN));
+    await off.service.runOnce();
+    assert.ok(!off.afterQueries().includes('trigger.markScanTime'));
+  });
+
+  it('a failed SCAN_TIME write is logged and the customer is still sent', async () => {
+    const s = setup({ scanTimeEnabled: true });
+    newCif(s);
+    s.workflow.willReturn(onboarded(ReisOnboardingStatus.CLEAN));
+    s.db.fault('trigger.markScanTime', () => {
+      throw oraError('ORA-00904');
+    });
+
+    assert.deepEqual(await s.service.runOnce(), summary({ found: 1, sent: 1 }));
+    assert.deepEqual(
+      logs.of('flexcube.trigger.scanTimeFailed').map((l) => l.error),
+      ['ORA-00904'],
+    );
+  });
+});
+
 describe('TriggerSyncService: selection', () => {
   beforeEach(() => logs.clear());
 
@@ -1138,6 +1300,7 @@ describe('TriggerSyncService: selection', () => {
         ['staging.recoverStale', [STALE_CLAIM_MINUTES]],
         ['details.refreshCorporateSupport', [42]],
         ['trigger.findReady', [7, true]],
+        ['trigger.findRevaluations', [7, true]],
         ['trigger.findRetryDue', [7, true, 2]],
         ['trigger.findRecheckDue', [7, true, 300]],
       ],
@@ -1278,6 +1441,18 @@ describe('createTriggerSync (FLEXCUBE_* configuration)', () => {
         ['execute', ['targetStatus', 'sourceStatus', 'ageMinutes']],
         ['query', ['columnName']],
         ['query', ['readyStatus', 'since', 'maxRows']],
+        [
+          'query',
+          [
+            'newStatus',
+            'revalueStatus',
+            'claimedStatus',
+            'doneStatus',
+            'pendingWord',
+            'pendingAnswer',
+            'maxRows',
+          ],
+        ],
         ['query', ['newStatus', 'delaySeconds', 'pickedStatus', 'maxRows']],
         [
           'query',
@@ -1299,7 +1474,8 @@ describe('createTriggerSync (FLEXCUBE_* configuration)', () => {
       since: '2026-11-01T00:00:00',
       maxRows: 200,
     });
-    assert.equal(db.statements[3].binds.delaySeconds, 60);
-    assert.equal(db.statements[4].binds.delaySeconds, 300);
+    assert.equal(db.statements[3].binds.claimedStatus, 'W');
+    assert.equal(db.statements[4].binds.delaySeconds, 60);
+    assert.equal(db.statements[5].binds.delaySeconds, 300);
   });
 });

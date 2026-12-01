@@ -201,7 +201,9 @@ export class InMemoryKycCaseRepository implements IKycCaseRepository {
       current !== undefined &&
       (current.finalStatus !== null ||
         current.internalRequestStatus === KycRequestStatus.VALIDATION_FAILED ||
-        current.internalRequestStatus === KycRequestStatus.FAILED_PERMANENT);
+        current.internalRequestStatus === KycRequestStatus.FAILED_PERMANENT ||
+        current.internalRequestStatus === KycRequestStatus.FAILED_RETRYABLE ||
+        current.internalRequestStatus === KycRequestStatus.DELIVERY_UNCERTAIN);
     if (!current || current.seqNo >= seqNo || !closed) return null;
     return this.change(internalId, {
       seqNo,
@@ -285,7 +287,6 @@ export class InMemoryKycCaseRepository implements IKycCaseRepository {
       if (current.internalRequestStatus !== KycRequestStatus.REIS_PENDING) {
         return result('INCONSISTENT_STATE');
       }
-      if (current.revisionCount > 1) return result('RECONCILIATION_REQUIRED');
       this.change(current.internalId, {
         finalStatus: status,
         finalStatusAt: new Date(),

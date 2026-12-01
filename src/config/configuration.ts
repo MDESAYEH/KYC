@@ -54,6 +54,8 @@ export interface AppConfig {
     syncRecheckDelayMs: number;
     /** Only these CIFs are sent (FLEXCUBE_SYNC_CIF_ALLOWLIST, comma separated). Empty = every CIF. */
     syncCifAllowlist: string[];
+    /** Write STTM_CUSTOMER_CUSTOM.SCAN_TIME at each send (FLEXCUBE_SCAN_TIME_ENABLED=true; needs the column). */
+    scanTimeEnabled: boolean;
   };
   /** Production DB is TBD. sqlite (local dev/test only) is the only supported type for now. */
   database: { type: string; sqlitePath: string | undefined };
@@ -102,6 +104,7 @@ export function loadConfiguration(env: NodeJS.ProcessEnv = process.env): AppConf
         .split(',')
         .map((v) => v.trim())
         .filter(Boolean),
+      scanTimeEnabled: env.FLEXCUBE_SCAN_TIME_ENABLED === 'true',
     },
     database: {
       type: env.DB_TYPE ?? 'sqlite',

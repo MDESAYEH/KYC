@@ -15,16 +15,15 @@ validation after an uncertain delivery is still counted. The migration treats a 
 `customer_no` as never sent (the CIF is attached before a send), so a case stored earlier with `seq_no` 1 needs no
 repair before its data is corrected.
 
-Not repaired: a case whose corrected send already happened before this fix was counted as a second revision
-(`revision_count` 2), and the callback of its `PENDING` answer is quarantined (`RECONCILIATION_REQUIRED`, HTTP 409,
-`REIS_FINAL_STATUS` stays `PENDING`). CLEAN and REJECT answers are not affected.
+Since 02/12/2026 (trigger `R`) `revision_count` no longer quarantines a callback: a `PENDING` case gets the next delivery
+of its callback whatever the count. Only callbacks already refused before the deployment (HTTP 409) need REIS to send
+them again.
 
 In the case database (`DB_SQLITE_PATH`):
 
-- Already sent and quarantined:
+- Callbacks refused before the deployment:
   `SELECT kyc_ref_no, seq_no FROM kyc_case WHERE internal_request_status = 'REIS_PENDING' AND revision_count > 1;`
-  When only one `SEQ_NO` of the KYC ever reached REIS (one staging row with a `REQUEST`), setting `revision_count` to 1
-  lets the next delivery of the callback apply. If REIS no longer retries it, REIS has to send it again.
+  Nothing to change in the database: ask REIS to send the callback of these customers again.
 
 ## 2. Process stopped between the claim and the pick
 

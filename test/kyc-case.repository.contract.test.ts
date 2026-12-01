@@ -310,18 +310,11 @@ for (const impl of implementations) {
       );
       assert.equal(await repo.reopenForAmendment(c.internalId, 3, CustomerType.INDIVIDUAL), null);
 
-      // still open: not replaced
-      for (const open of [
-        () =>
-          repo.recordOnboardingResult(c.internalId, {
-            reisOnboardingStatus: ReisOnboardingStatus.PENDING,
-          }),
-        () => repo.recordRetryableError(c.internalId, err),
-        () => repo.recordDeliveryUncertain(c.internalId, err),
-      ]) {
-        await open();
-        assert.equal(await repo.reopenForAmendment(c.internalId, 9, CustomerType.INDIVIDUAL), null);
-      }
+      // waiting for REIS' decision: not replaced
+      await repo.recordOnboardingResult(c.internalId, {
+        reisOnboardingStatus: ReisOnboardingStatus.PENDING,
+      });
+      assert.equal(await repo.reopenForAmendment(c.internalId, 9, CustomerType.INDIVIDUAL), null);
       // closed without a decision: replaced; a revision that failed validation never reached REIS and is not counted
       await repo.recordValidationFailure(c.internalId, err);
       assert.equal(
@@ -333,6 +326,17 @@ for (const impl of implementations) {
       assert.equal(
         (await repo.reopenForAmendment(c.internalId, 5, CustomerType.INDIVIDUAL))?.revisionCount,
         3,
+      );
+      // attempts given up (the poller sends a revaluation only once the staging row is final): replaced, counted
+      await repo.recordRetryableError(c.internalId, err);
+      assert.equal(
+        (await repo.reopenForAmendment(c.internalId, 6, CustomerType.INDIVIDUAL))?.revisionCount,
+        4,
+      );
+      await repo.recordDeliveryUncertain(c.internalId, err);
+      assert.equal(
+        (await repo.reopenForAmendment(c.internalId, 7, CustomerType.INDIVIDUAL))?.revisionCount,
+        5,
       );
     });
 
@@ -410,7 +414,7 @@ for (const impl of implementations) {
       assert.equal(after?.conflictingFinalStatus, null);
     });
 
-    it('applyFinalStatus: a PENDING later revision is quarantined (RECONCILIATION_REQUIRED)', async () => {
+    it('applyFinalStatus: a PENDING revaluation (later revision) gets the decision (one revision waits at a time)', async () => {
       const c = await create();
       // the first revision reached REIS (refused): the later one is a second revision
       await repo.recordPermanentError(c.internalId, err);
@@ -420,9 +424,10 @@ for (const impl of implementations) {
       });
 
       const result = await repo.applyFinalStatus(CIF, ReisFinalStatus.CUSTOMER);
-      assert.equal(result.outcome, 'RECONCILIATION_REQUIRED');
+      assert.equal(result.outcome, 'APPLIED');
       assert.equal(result.kycCase?.revisionCount, 2);
-      assert.equal(result.kycCase?.finalStatus, null);
+      assert.equal(result.kycCase?.seqNo, 2);
+      assert.equal(result.kycCase?.finalStatus, ReisFinalStatus.CUSTOMER);
     });
 
     it('applyFinalStatus: a stored REIS customer id must match; a missing one is filled in', async () => {

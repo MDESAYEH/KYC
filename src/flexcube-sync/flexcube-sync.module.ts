@@ -98,7 +98,12 @@ export function createTriggerSync(
   const problems = triggerSyncConfigProblems(flexcube);
   if (problems.length > 0) throw new FlexcubeSyncConfigError(problems.join('; '));
   return new TriggerSyncService(
-    new CustomerTriggerSource(executor, flexcube.stagingTable, flexcube.syncStartDate),
+    new CustomerTriggerSource(
+      executor,
+      flexcube.stagingTable,
+      flexcube.syncStartDate,
+      flexcube.stagingStatusInProgress,
+    ),
     new FlexcubeKycSource(executor, flexcube.keypersonTypeColumn),
     new StagingSubmissionRepository(
       executor,
@@ -112,6 +117,7 @@ export function createTriggerSync(
       retryDelayMs: flexcube.syncRetryDelayMs,
       recheckDelayMs: flexcube.syncRecheckDelayMs,
       cifAllowlist: new Set(flexcube.syncCifAllowlist),
+      scanTimeEnabled: flexcube.scanTimeEnabled,
     },
   );
 }

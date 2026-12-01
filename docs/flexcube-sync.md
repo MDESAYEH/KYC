@@ -11,18 +11,24 @@ previous one ended, so two passes never overlap. A failing pass is logged and th
 
 1. **Stale claims**: our rows (UUID `MSGID`) left at `W` for more than 5 minutes (the process died, possibly during the
    REIS call) go back to `N` with `RETRY_COUNT + 1`.
-2. **New revisions**: `STTM_CUSTOMER_CUSTOM` rows at `U`, joined to `STTM_CUSTOMER` (CIF `MOD_NO` = staging `SEQ_NO`) and
-   the open `STTM_KYC_MASTER` row (created since `FLEXCUBE_SYNC_START_DATE` when it is set).
-3. **Retries due**: our `N` rows with `RETRY_COUNT > 0`, last attempt older than `FLEXCUBE_SYNC_RETRY_DELAY_MS`, trigger
-   still `P` and the CIF still at that `MOD_NO`.
-4. **Rechecks due**: our `E` rows that failed validation (`RESPONSE` stage `VALIDATION`) or whose data REIS refused
-   (`REIS_ONBOARDING_HTTP_ERROR`), last checked more than `FLEXCUBE_SYNC_RECHECK_DELAY_MS` ago, trigger `E`, CIF still
-   at that `MOD_NO`. The KYC is read and validated again, so data corrected in FLEXCUBE is sent without a new CIF
+2. **New customers**: `STTM_CUSTOMER_CUSTOM` rows at `U` with the open `STTM_KYC_MASTER` row (created since
+   `FLEXCUBE_SYNC_START_DATE` when it is set). The submission is the KYC's highest staged `SEQ_NO` when one exists, else
+   `STTM_CUSTOMER.MOD_NO` (first submission). So `U` sends a KYC once: `U` on a KYC already submitted sends nothing (a CIF
+   change such as the mobile number is not sent to REIS) and the trigger goes back to `P`.
+3. **Revaluations** (agreed with Finexta 01/12/2026): rows at `R`, set by FCUBS after an authorized change of a field sent
+   to REIS (list in the e-mail of 01/12/2026). A new submission at the KYC's highest `SEQ_NO + 1`; earlier rows are kept
+   unchanged. Taken only once the previous submission is closed: no row of the KYC claimed (`W`) and none waiting for
+   REIS' decision (`S` with `PENDING`); until then the trigger stays `R`. A BLOCKED customer is revalued too. Not limited
+   by `FLEXCUBE_SYNC_START_DATE`.
+4. **Retries due**: our `N` rows with `RETRY_COUNT > 0`, last attempt older than `FLEXCUBE_SYNC_RETRY_DELAY_MS`, trigger
+   still `P`, latest `SEQ_NO` of the KYC.
+5. **Rechecks due**: our `E` rows that failed validation (`RESPONSE` stage `VALIDATION`) or whose data REIS refused
+   (`REIS_ONBOARDING_HTTP_ERROR`), last checked more than `FLEXCUBE_SYNC_RECHECK_DELAY_MS` ago, trigger `E`. The KYC is read and validated again, so data corrected in FLEXCUBE is sent without a new CIF
    revision. A refused request is sent again only when the request built now differs from the refused one.
    Only the highest `SEQ_NO` of the KYC is rechecked; older rows stay `E` as history. An `N` row with such a marker and
    trigger `E` is a recheck whose process stopped before it set the trigger to `P` (step 1 handed its claim back): it
    is rechecked the same way.
-5. Optional filter `FLEXCUBE_SYNC_CIF_ALLOWLIST`. Corporates only while the key-person type column is proven to exist.
+6. Optional filter `FLEXCUBE_SYNC_CIF_ALLOWLIST`. Corporates only while the key-person type column is proven to exist.
 
 For each CIF revision:
 
@@ -58,14 +64,14 @@ Three database failures in a row end the pass; the next pass starts again.
 
 See [.env.example](../.env.example): `FLEXCUBE_POLL_ENABLED`, `FLEXCUBE_POLL_INTERVAL_MS` (default 10000, min 1000),
 `FLEXCUBE_POLL_BATCH_SIZE`, `FLEXCUBE_SYNC_START_DATE` (optional cut-off), `FLEXCUBE_SYNC_MAX_ATTEMPTS` (default 5),
-`FLEXCUBE_SYNC_RETRY_DELAY_MS` (default 60000), `FLEXCUBE_SYNC_RECHECK_DELAY_MS` (default 300000), `FLEXCUBE_SYNC_CIF_ALLOWLIST` (empty = all),
+`FLEXCUBE_SYNC_RETRY_DELAY_MS` (default 60000), `FLEXCUBE_SYNC_RECHECK_DELAY_MS` (default 300000), `FLEXCUBE_SYNC_CIF_ALLOWLIST` (empty = all), `FLEXCUBE_SCAN_TIME_ENABLED` (true = `STTM_CUSTOMER_CUSTOM.SCAN_TIME` set to SYSDATE just before each send; a failed write is logged as `flexcube.trigger.scanTimeFailed` and the send goes on),
 `FLEXCUBE_STAGING_STATUS_IN_PROGRESS` (default `W`), `FLEXCUBE_KEYPERSON_TYPE_COLUMN` (default `KYC_KEYPERSON_TYPE`).
 The database user needs SELECT on the STTM tables, INSERT / UPDATE on the staging table and UPDATE on
 `STTM_CUSTOMER_CUSTOM` (no DELETE).
 
 ## Logs
 
-`flexcube.sync.started`, `flexcube.trigger.item` (`kycRefNo`, `seqNo`, `attempt`, `outcome`), `flexcube.trigger.run`
+`flexcube.sync.started`, `flexcube.trigger.item` (`kycRefNo`, `seqNo`, `attempt`, `recheck`, `revaluation`, `outcome`), `flexcube.trigger.run`
 (`found`, `sent`, `retrying`, `failed`, `skipped`), `flexcube.trigger.failed` (`kycRefNo`, `step`, error code),
 `flexcube.trigger.refused` (`kycRefNo`, `reason`), `flexcube.trigger.stillOpen` (`kycRefNo`, `seqNo`: trigger `U`
 whose row another claim holds), `flexcube.trigger.staleRecovered`, `flexcube.sync.failed`;

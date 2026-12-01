@@ -9,3 +9,4 @@ var/
 # working files outside the application (may hold bank data / credentials): not versioned
 Claude outputs/
 outputs/
+uat1-check-report.json

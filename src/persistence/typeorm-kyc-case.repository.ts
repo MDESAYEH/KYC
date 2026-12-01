@@ -97,7 +97,10 @@ function callbackRefusal(
     return 'RECONCILIATION_REQUIRED';
   }
   if (current.internalRequestStatus !== KycRequestStatus.REIS_PENDING) return 'INCONSISTENT_STATE';
-  return current.revisionCount > 1 ? 'RECONCILIATION_REQUIRED' : null;
+  // A callback applies to the revision waiting for REIS' decision, whatever revisionCount says: a revaluation (R) is
+  // sent only once the previous submission is closed (FCUBS agreement 01/12/2026), so at most one revision of a CIF
+  // is ever PENDING, and REIS decides on the customer as it holds it now (its latest data).
+  return null;
 }
 
 /** TypeORM implementation. The ORM never leaves the persistence module. */
@@ -297,7 +300,14 @@ export class TypeOrmKycCaseRepository implements IKycCaseRepository {
         {
           internalId,
           seqNo,
-          closed: [KycRequestStatus.VALIDATION_FAILED, KycRequestStatus.FAILED_PERMANENT],
+          // Retryable statuses count as closed here: an amendment comes only from a revaluation (R), which the poller
+          // takes once the previous staging row is final (E after the last attempt, or S).
+          closed: [
+            KycRequestStatus.VALIDATION_FAILED,
+            KycRequestStatus.FAILED_PERMANENT,
+            KycRequestStatus.FAILED_RETRYABLE,
+            KycRequestStatus.DELIVERY_UNCERTAIN,
+          ],
           neverSentStatus: KycRequestStatus.VALIDATION_FAILED,
         },
       )

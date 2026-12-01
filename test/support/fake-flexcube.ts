@@ -40,7 +40,7 @@ export interface StagingRow {
 interface TriggerRow {
   customerNo: string;
   kycRefNo: string;
-  /** READY_TO_SCAN: U | P | E. */
+  /** READY_TO_SCAN: U | R | P | E. */
   readyToScan: string;
 }
 
@@ -67,8 +67,8 @@ const RECHECK_TEXT = [
 ];
 
 /**
- * The FLEXCUBE tables the poller touches, in memory: STTM_CUSTOMER (MOD_NO), open STTM_KYC_MASTER rows, the
- * STTM_CUSTOMER_CUSTOM trigger table and the staging table. The fakes below give the source / repository
+ * The FLEXCUBE tables the poller touches, in memory: STTM_CUSTOMER (MOD_NO, first submission only), open
+ * STTM_KYC_MASTER rows, the STTM_CUSTOMER_CUSTOM trigger table (READY_TO_SCAN, SCAN_TIME) and the staging table. The fakes below give the source / repository
  * methods the semantics of their SQL (see customer-trigger.source.ts and staging-submission.repository.ts).
  */
 export class FakeFlexcube {
@@ -76,6 +76,8 @@ export class FakeFlexcube {
   readonly kycType = new Map<string, 'R' | 'C'>();
   readonly triggers = new Map<string, TriggerRow>();
   readonly staging = new Map<string, StagingRow>();
+  /** STTM_CUSTOMER_CUSTOM.SCAN_TIME per CIF, as a clock tick. */
+  readonly scanTimes = new Map<string, number>();
   readonly calls: PortCall[] = [];
   private readonly faults = new Map<string, { fn: Fault; times: number }>();
   private clock = 0;
@@ -154,7 +156,13 @@ export class FakeFlexcube {
 
 type TriggerPort = Pick<
   CustomerTriggerSource,
-  'findReady' | 'findRetryDue' | 'findRecheckDue' | 'markPicked' | 'markError'
+  | 'findReady'
+  | 'findRevaluations'
+  | 'findRetryDue'
+  | 'findRecheckDue'
+  | 'markPicked'
+  | 'markError'
+  | 'markScanTime'
 >;
 
 /** CustomerTriggerSource over FakeFlexcube (delays are not modelled: every row is due). */
@@ -170,13 +178,17 @@ export class FakeTriggerSource implements TriggerPort {
         .sort((a, b) => a.kycRefNo.localeCompare(b.kycRefNo))
         .slice(0, maxRows)
         .map((t) => {
-          const seqNo = this.db.modNo.get(t.customerNo) as number;
           const rows = this.db.rowsOf(t.kycRefNo);
+          // The KYC's highest staged SEQ_NO, else the CIF's MOD_NO (first submission).
+          const seqNo =
+            rows.length > 0
+              ? Math.max(...rows.map((r) => r.seqNo))
+              : (this.db.modNo.get(t.customerNo) as number);
           const same = rows.filter((r) => r.seqNo === seqNo);
           return {
-            ...this.identity(t.customerNo, t.kycRefNo),
+            ...this.identity(t.customerNo, t.kycRefNo, seqNo),
             stagingRows: same.length,
-            higherRows: rows.filter((r) => r.seqNo > seqNo).length,
+            higherRows: 0,
             retryCount: Math.max(0, ...same.map((r) => r.retryCount)),
             picked: false,
             recheck: false,
@@ -185,12 +197,57 @@ export class FakeTriggerSource implements TriggerPort {
     );
   }
 
+  findRevaluations(maxRows: number, corporate: boolean): Promise<TriggerWork[]> {
+    return this.db.run('trigger.findRevaluations', [maxRows, corporate], () =>
+      [...this.db.triggers.values()]
+        .filter(
+          (t) =>
+            t.readyToScan === 'R' &&
+            this.selectable(t.customerNo, t.kycRefNo, corporate) &&
+            !this.db
+              .rowsOf(t.kycRefNo)
+              .some(
+                (r) =>
+                  r.status === 'W' ||
+                  (r.status === 'S' &&
+                    (r.finalStatus === 'PENDING' ||
+                      (r.finalStatus === null && (r.response ?? '').includes(PENDING_ANSWER)))),
+              ),
+        )
+        .sort((a, b) => a.kycRefNo.localeCompare(b.kycRefNo))
+        .slice(0, maxRows)
+        .map((t) => {
+          const rows = this.db.rowsOf(t.kycRefNo);
+          const max = Math.max(0, ...rows.map((r) => r.seqNo));
+          const latest = rows.find((r) => r.seqNo === max);
+          const open =
+            latest !== undefined && latest.status === 'N' && OWN_MSGID.test(latest.msgId);
+          return {
+            ...this.identity(t.customerNo, t.kycRefNo, open ? max : max + 1),
+            stagingRows: open ? 1 : 0,
+            higherRows: 0,
+            retryCount: open ? latest.retryCount : 0,
+            picked: false,
+            recheck: false,
+            revaluation: true,
+          };
+        }),
+    );
+  }
+
   findRetryDue(maxRows: number, corporate: boolean, delaySeconds: number): Promise<TriggerWork[]> {
     return this.db.run('trigger.findRetryDue', [maxRows, corporate, delaySeconds], () =>
-      this.dueRows('P', corporate, (r) => r.status === 'N' && r.retryCount > 0)
+      this.dueRows(
+        'P',
+        corporate,
+        (r) =>
+          r.status === 'N' &&
+          r.retryCount > 0 &&
+          !this.db.rowsOf(r.kycRefNo).some((h) => h.seqNo > r.seqNo),
+      )
         .slice(0, maxRows)
         .map(({ row, trigger }) => ({
-          ...this.identity(trigger.customerNo, row.kycRefNo),
+          ...this.identity(trigger.customerNo, row.kycRefNo, row.seqNo),
           stagingRows: 1,
           higherRows: 0,
           retryCount: row.retryCount,
@@ -216,7 +273,7 @@ export class FakeTriggerSource implements TriggerPort {
       )
         .slice(0, maxRows)
         .map(({ row, trigger }) => ({
-          ...this.identity(trigger.customerNo, row.kycRefNo),
+          ...this.identity(trigger.customerNo, row.kycRefNo, row.seqNo),
           stagingRows: 1,
           higherRows: 0,
           retryCount: 0,
@@ -229,22 +286,28 @@ export class FakeTriggerSource implements TriggerPort {
 
   markPicked(work: TriggerWork): Promise<boolean> {
     return this.db.run('trigger.markPicked', [work], () =>
-      this.move(work, [work.recheck ? 'E' : 'U'], 'P'),
+      this.move(work, [work.recheck ? 'E' : work.revaluation ? 'R' : 'U'], 'P'),
     );
   }
 
   markError(work: TriggerWork): Promise<boolean> {
-    return this.db.run('trigger.markError', [work], () => this.move(work, ['U', 'P'], 'E'));
+    return this.db.run('trigger.markError', [work], () =>
+      this.move(work, [work.revaluation ? 'R' : 'U', 'P'], 'E'),
+    );
+  }
+
+  markScanTime(work: TriggerWork): Promise<boolean> {
+    return this.db.run('trigger.markScanTime', [work], () => {
+      const t = this.db.triggers.get(work.customerNo);
+      if (!t || t.kycRefNo !== work.kycRefNo) return false;
+      this.db.scanTimes.set(work.customerNo, this.db.tick());
+      return true;
+    });
   }
 
   private move(work: TriggerWork, from: string[], to: string): boolean {
     const t = this.db.triggers.get(work.customerNo);
-    if (
-      !t ||
-      t.kycRefNo !== work.kycRefNo ||
-      !from.includes(t.readyToScan) ||
-      this.db.modNo.get(work.customerNo) !== work.seqNo
-    ) {
+    if (!t || t.kycRefNo !== work.kycRefNo || !from.includes(t.readyToScan)) {
       return false;
     }
     t.readyToScan = to;
@@ -256,11 +319,11 @@ export class FakeTriggerSource implements TriggerPort {
     return this.db.modNo.has(customerNo) && (type === 'R' || (type === 'C' && corporate === true));
   }
 
-  private identity(customerNo: string, kycRefNo: string) {
+  private identity(customerNo: string, kycRefNo: string, seqNo: number) {
     return {
       customerNo,
       kycRefNo,
-      seqNo: this.db.modNo.get(customerNo) as number,
+      seqNo,
       customerType:
         this.db.kycType.get(kycRefNo) === 'C' ? ('CORPORATE' as const) : ('INDIVIDUAL' as const),
     };
@@ -280,7 +343,6 @@ export class FakeTriggerSource implements TriggerPort {
         match(row) &&
         OWN_MSGID.test(row.msgId) &&
         trigger.readyToScan === triggerState &&
-        this.db.modNo.get(trigger.customerNo) === row.seqNo &&
         this.selectable(trigger.customerNo, row.kycRefNo, corporate)
       ) {
         out.push({ row, trigger });

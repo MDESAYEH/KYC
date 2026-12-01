@@ -561,12 +561,12 @@ describe('KycWorkflow.submit: validation before REIS', () => {
 
     const result = onboarded(await s.workflow.submit(request(), { seqNo: 5 }));
 
-    // REIS may hold SEQ_NO 4: a late callback of it must not be applied to SEQ_NO 5
+    // counted as a second revision; REIS decides on the customer as it holds it now (its latest data), so the
+    // callback applies to SEQ_NO 5, the one revision waiting for a decision (02/12/2026, trigger R)
     assert.equal(result.kycCase.revisionCount, 2);
-    assert.equal(
-      (await s.cases.applyFinalStatus(CIF, ReisFinalStatus.CUSTOMER)).outcome,
-      'RECONCILIATION_REQUIRED',
-    );
+    const applied = await s.cases.applyFinalStatus(CIF, ReisFinalStatus.CUSTOMER);
+    assert.equal(applied.outcome, 'APPLIED');
+    assert.equal(applied.kycCase?.seqNo, 5);
   });
 
   const invalid: [string, (r: FlexcubeCustomerRequest) => void, string, string][] = [

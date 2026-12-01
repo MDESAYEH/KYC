@@ -72,7 +72,7 @@ interface Prepared {
  * Identity: REIS systemId = the FLEXCUBE CIF (CUSTOMER_NO); KYC_REF_NO + SEQ_NO stay the internal key.
  * - The same revision is sent again only while REIS has not answered it (RETRYABLE_STATUSES); the poller decides
  *   when (attempt limit and delay).
- * - A higher SEQ_NO (CIF modified) replaces a closed previous revision.
+ * - A higher SEQ_NO (revaluation, trigger R) replaces a closed previous revision.
  * - Validation / mapping errors happen before REIS is called.
  * - Logs carry the KYC reference, codes and statuses; never names, payloads or REIS free text.
  */
@@ -104,7 +104,7 @@ export class KycWorkflow implements IKycWorkflow {
     }
 
     // 1. Idempotency: a revision REIS accepted (CLEAN / PENDING / REJECT / final) is never sent again. A newer
-    //    SEQ_NO (amendment) is allowed once the previous revision is closed.
+    //    SEQ_NO (revaluation) is allowed once the previous revision is closed.
     const existing = await this.cases.findByKycRefNo(kycRefNo);
     const amendment = existing !== null && seqNo > existing.seqNo;
     if (existing && !amendment && !REOPENABLE.includes(existing.internalRequestStatus)) {
@@ -303,8 +303,7 @@ export class KycWorkflow implements IKycWorkflow {
 
   /**
    * Persists a failure raised before REIS was contacted. A new case records the submission's SEQ_NO and CIF:
-   * corrected data of the same revision is then a retry of this case, not an amendment (an amendment counts a
-   * second revision, and the callback of its PENDING answer would be quarantined).
+   * corrected data of the same revision is then a retry of this case, not an amendment.
    */
   private async failBeforeReis(
     request: FlexcubeCustomerRequest,

@@ -39,6 +39,7 @@ FLEXCUBE_SYNC_START_DATE=            # optional cut-off; empty = every U row
 FLEXCUBE_SYNC_MAX_ATTEMPTS=5
 FLEXCUBE_SYNC_RETRY_DELAY_MS=60000
 FLEXCUBE_SYNC_CIF_ALLOWLIST=            # empty = every CIF FCUBS sets to U
+FLEXCUBE_SCAN_TIME_ENABLED=true         # STTM_CUSTOMER_CUSTOM.SCAN_TIME exists on UAT1 since 01/12/2026
 ```
 
 Removed settings (ignored if still present): `FLEXCUBE_SYNC_ALL_CIFS`, `FLEXCUBE_SYNC_UNCERTAIN_ACK`,

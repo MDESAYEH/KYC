@@ -100,6 +100,11 @@ export async function collectSqlCatalog(opts: CatalogOptions): Promise<CatalogEn
   await step('trigger.findRecheckDue', () => trigger.findRecheckDue(1, true, 60));
   await step('trigger.markPicked', () => trigger.markPicked(work));
   await step('trigger.markError', () => trigger.markError(work));
+  await step('trigger.markScanTime', () => trigger.markScanTime(work));
+  await step('trigger.findRevaluations, individuals only', () =>
+    trigger.findRevaluations(1, false),
+  );
+  await step('trigger.findRevaluations', () => trigger.findRevaluations(1, true));
 
   const repo = new StagingSubmissionRepository(rec, opts.stagingTable, opts.inProgressStatus);
   await step('staging.insertNew', () => repo.insertNew(key, msgId));

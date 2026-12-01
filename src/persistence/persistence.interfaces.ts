@@ -63,8 +63,9 @@ export interface IKycCaseRepository {
     statuses?: readonly KycRequestStatus[],
   ): Promise<KycCase | null>;
   /**
-   * A newer FLEXCUBE submission (higher SEQ_NO, i.e. an amendment) replaces a CLOSED previous one
-   * (final status known, VALIDATION_FAILED or FAILED_PERMANENT): the case restarts at RECEIVED
+   * A newer FLEXCUBE submission (higher SEQ_NO: a revaluation, trigger R) replaces a CLOSED previous one
+   * (final status known, or VALIDATION_FAILED, FAILED_PERMANENT, FAILED_RETRYABLE, DELIVERY_UNCERTAIN: the poller
+   * sends a revaluation only once the previous staging row is final): the case restarts at RECEIVED
    * with the new seqNo and every per-submission field cleared. Returns null - changing nothing -
    * when the case is still in progress or the seqNo is not higher. revisionCount grows by one unless the
    * previous revision failed validation and never went to REIS.

@@ -7,7 +7,7 @@ Read `docs/STATUS.md` first.
 - Polling (`FLEXCUBE_POLL_ENABLED=true`) sends every CIF FCUBS sets to `U` (or only `FLEXCUBE_SYNC_CIF_ALLOWLIST`):
   change these only when the user asks.
 - Never write `REIS_FINAL_STATUS` by hand, never `DELETE` staging rows, never change FLEXCUBE tables other than the
-  staging table and `STTM_CUSTOMER_CUSTOM.READY_TO_SCAN` through the code.
+  staging table and `STTM_CUSTOMER_CUSTOM.READY_TO_SCAN` / `SCAN_TIME` through the code.
 - The UAT1 host also runs the bank's CEO dashboard: touch only `/opt/KYC` and `kyc.service`.
 - Secrets live only in `.env` on the server; never print or commit them.
 

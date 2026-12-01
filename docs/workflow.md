@@ -35,12 +35,13 @@ VALIDATION_FAILED (bad input, REIS not called)
 ```
 
 The same revision is sent again only from `RECEIVED`, `SUBMITTED_TO_REIS`, `VALIDATION_FAILED`, `FAILED_RETRYABLE`,
-`DELIVERY_UNCERTAIN` or `FAILED_PERMANENT` (`reopenForRetry`; the poller decides when). A higher `SEQ_NO` (CIF modified) replaces a closed previous revision
+`DELIVERY_UNCERTAIN` or `FAILED_PERMANENT` (`reopenForRetry`; the poller decides when). A higher `SEQ_NO` (revaluation, trigger `R`) replaces a closed previous revision
 (`reopenForAmendment`).
 
 A validation failure stores the case with the submission's `SEQ_NO` and CIF, so data corrected for the same revision
-is a retry of that case. Only a higher `SEQ_NO` is an amendment, which counts one more revision: the callback of a
-`PENDING` answer is then quarantined ([callback-revision-binding.md](callback-revision-binding.md)).
+is a retry of that case. Only a higher `SEQ_NO` is an amendment: a revaluation (trigger `R`), sent once the previous
+submission is closed (final decision, refused, failed validation, or attempts given up). The callback of its `PENDING`
+answer applies to it ([callback-revision-binding.md](callback-revision-binding.md)).
 
 ## Failure classification
 

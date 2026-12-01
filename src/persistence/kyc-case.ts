@@ -47,8 +47,8 @@ export interface KycCase {
   /** Latest FLEXCUBE submission sequence (staging SEQ_NO); 1 for the first submission. */
   seqNo: number;
   /**
-   * Revisions ever sent under this systemId. A REIS callback carries no revision: with more than one it cannot be
-   * attributed to a revision, so it is quarantined instead of applied (B5).
+   * Revisions ever sent under this systemId (information only since 02/12/2026: a callback applies to the one
+   * revision waiting for REIS' decision, see callback-revision-binding.md).
    */
   revisionCount: number;
   retryCount: number;

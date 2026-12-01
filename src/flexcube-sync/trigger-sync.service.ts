@@ -43,6 +43,8 @@ export interface TriggerSyncOptions {
   recheckDelayMs: number;
   /** Only these CIFs are sent; empty = all (FLEXCUBE_SYNC_CIF_ALLOWLIST). */
   cifAllowlist: ReadonlySet<string>;
+  /** Write STTM_CUSTOMER_CUSTOM.SCAN_TIME before each send (FLEXCUBE_SCAN_TIME_ENABLED). */
+  scanTimeEnabled?: boolean;
   now?: () => number;
 }
 
@@ -102,9 +104,13 @@ const errorCode = (error: unknown): string => {
 };
 
 /**
- * Sends every new or modified CIF from the Finexta trigger table to REIS and writes the result back:
+ * Sends every new CIF (trigger U) and every revaluation (trigger R) from the Finexta trigger table to REIS and
+ * writes the result back:
  *
- *   trigger U -> staging N -> claimed W -> KYC read -> trigger P -> REIS (systemId = CIF) -> staging S
+ *   trigger U / R -> staging N -> claimed W -> KYC read -> trigger P -> REIS (systemId = CIF) -> staging S
+ *
+ * U sends a KYC once (first submission); U on a KYC already submitted sends nothing. R is a new submission (highest
+ * SEQ_NO + 1), taken only once the previous submission is closed (not in progress, not waiting for REIS' decision).
  *   (REIS_FINAL_STATUS written at once for CLEAN / REJECT; PENDING is finished by the REIS callback).
  *
  * Failures:
@@ -112,14 +118,13 @@ const errorCode = (error: unknown): string => {
  *    RETRY_COUNT + 1, trigger stays P; the retry pass sends it again after the delay, up to maxAttempts,
  *    then staging E and trigger E;
  *  - REIS refused the data (4xx): E, and checked again every recheck delay: sent again only when the request
- *    built from FLEXCUBE differs from the refused one (data corrected), or as a new revision (U);
+ *    built from FLEXCUBE differs from the refused one (data corrected), or as a revaluation (R);
  *  - the KYC cannot be built (missing / invalid data, never sent): E, and checked again every recheck delay, so
  *    data corrected in FLEXCUBE is sent without a new CIF revision;
  *  - database problem before REIS: the claim is given back, nothing counted;
  *  - the process stops after the claim, before the trigger is picked: the row stays W and the trigger keeps U (E
  *    for a recheck); a pass that meets it leaves both alone, and once recoverStale hands the row back as N the
  *    ready pass (the recheck pass) takes it again. Only the holder of a claim ever sends.
- * A KYC whose staging table already holds a HIGHER SEQ_NO is never sent (trigger E).
  * Logs carry the KYC reference, SEQ_NO, counts, steps and codes; never a name or a payload.
  */
 export class TriggerSyncService {
@@ -149,6 +154,7 @@ export class TriggerSyncService {
     const corporate = await this.details.refreshCorporateSupport(this.now());
     const work = [
       ...(await this.triggers.findReady(batchSize, corporate)),
+      ...(await this.triggers.findRevaluations(batchSize, corporate)),
       ...(await this.triggers.findRetryDue(batchSize, corporate, Math.ceil(retryDelayMs / 1000))),
       ...(await this.triggers.findRecheckDue(
         batchSize,
@@ -169,6 +175,7 @@ export class TriggerSyncService {
         seqNo: item.seqNo,
         attempt: item.retryCount + 1,
         recheck: item.recheck,
+        revaluation: item.revaluation === true,
         outcome: result.outcome,
       });
       summary[result.outcome]++;
@@ -242,6 +249,8 @@ export class TriggerSyncService {
       }
       progress.picked = true;
     }
+
+    if (this.options.scanTimeEnabled) await this.markScanTime(work, runId);
 
     progress.step = 'submit';
     const result = await this.workflow.submit(request, { seqNo: work.seqNo });
@@ -355,6 +364,21 @@ export class TriggerSyncService {
         ? this.staging.scheduleRetry(key, { response: { error: code } })
         : this.giveBackClaim(work, key)
     ).catch(() => false);
+  }
+
+  /** Best effort: a failed SCAN_TIME write is logged and never stops the send. */
+  private async markScanTime(work: TriggerWork, runId: string): Promise<void> {
+    try {
+      await this.triggers.markScanTime(work);
+    } catch (error) {
+      this.logger.warn({
+        event: 'flexcube.trigger.scanTimeFailed',
+        runId,
+        kycRefNo: work.kycRefNo,
+        seqNo: work.seqNo,
+        error: errorCode(error),
+      });
+    }
   }
 
   /** The request built from today's data is the one REIS already refused. */

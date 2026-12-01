@@ -1,5 +1,19 @@
 # Callback -> revision binding (B5): review of 18/11/2026
 
+## 02/12/2026: revaluation (trigger R) replaces the quarantine
+
+With the revaluation agreed with Finexta (01/12/2026), a KYC is sent again on purpose (`READY_TO_SCAN = R`), so
+`revision_count > 1` is normal. The poller sends a revaluation only once the previous submission is closed (not claimed,
+not waiting for REIS' decision), so **at most one revision of a CIF waits for a decision at any time**, and REIS decides on
+the customer as it holds it now (its latest data). A callback is therefore applied to the case's current revision when it
+is `REIS_PENDING`, whatever `revision_count` says; `revision_count` and `sent_seq_no` stay as information. Unchanged:
+`DELIVERY_UNCERTAIN` (no answer recorded) is still `RECONCILIATION_REQUIRED`; a callback for a case that is not
+`REIS_PENDING` is `INCONSISTENT_STATE`. Residual limit: a callback REIS sends for a revision whose answer we never
+received (uncertain delivery, attempts given up) is applied to the next revision if that one is `PENDING`. A per-submission
+identifier echoed by the callback (question below) would close it.
+
+The rest of this page is the 18/11 review, kept as history.
+
 ## The risk
 
 Revision 2 is sent to REIS, FLEXCUBE advances to revision 3, then a delayed or duplicate callback of revision 2 arrives.

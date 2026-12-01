@@ -324,19 +324,17 @@ describe('CustomerTriggerSource SQL and rows', () => {
       {
         CUSTOMER_NO: '00012345',
         KYC_REF_NO: 'K1',
-        CIF_MOD_NO: 3,
+        SEQ_NO: 3,
         KYC_CUST_TYPE: 'C',
         STAGING_ROWS: 1,
-        HIGHER_ROWS: 2,
         RETRY_COUNT: 4,
       },
       {
         CUSTOMER_NO: '00012346',
         KYC_REF_NO: 'K2',
-        CIF_MOD_NO: '4',
+        SEQ_NO: '4',
         KYC_CUST_TYPE: 'R',
         STAGING_ROWS: null,
-        HIGHER_ROWS: null,
         RETRY_COUNT: null,
       },
     ];
@@ -347,7 +345,7 @@ describe('CustomerTriggerSource SQL and rows', () => {
         seqNo: 3,
         customerType: 'CORPORATE',
         stagingRows: 1,
-        higherRows: 2,
+        higherRows: 0,
         retryCount: 4,
         picked: false,
         recheck: false,
@@ -372,7 +370,7 @@ describe('CustomerTriggerSource SQL and rows', () => {
       {
         CUSTOMER_NO: '00012345',
         KYC_REF_NO: 'K1',
-        CIF_MOD_NO: 3,
+        SEQ_NO: 3,
         KYC_CUST_TYPE: 'R',
         RETRY_COUNT: 2,
       },
@@ -398,16 +396,18 @@ describe('CustomerTriggerSource SQL and rows', () => {
     });
     const sql = flat(db.last.sql);
     assert.ok(sql.includes(`REGEXP_LIKE(s.MSGID, '${OWN_MSGID_PATTERN}', 'i')`));
-    assert.match(sql, /WHERE s.PROCESS_STATUS = :newStatus AND NVL\(s.RETRY_COUNT, 0\) > 0 /);
+    assert.match(
+      sql,
+      /WHERE s.PROCESS_STATUS = :newStatus AND NOT EXISTS \(SELECT 1 FROM STTM_KYC_REIS_PAYLOAD_CUSTOM h WHERE h.KYC_REF_NO = s.KYC_REF_NO AND h.SEQ_NO > s.SEQ_NO\) AND NVL\(s.RETRY_COUNT, 0\) > 0 /,
+    );
     assert.match(
       sql,
       / AND \(s.RES_DATE IS NULL OR s.RES_DATE < SYSDATE - \(:delaySeconds \/ 86400\)\) /,
     );
     assert.match(sql, / AND t.READY_TO_SCAN = :pickedStatus /);
-    assert.match(
-      sql,
-      /JOIN STTM_CUSTOMER c ON c.CUSTOMER_NO = t.CUSTOMER_NO AND c.MOD_NO = s.SEQ_NO /,
-    );
+    // the SEQ_NO is the staging row's own (no longer tied to STTM_CUSTOMER.MOD_NO after the first submission)
+    assert.match(sql, /^SELECT t.CUSTOMER_NO, t.KYC_REF_NO, s.SEQ_NO, /);
+    assert.doesNotMatch(sql, /MOD_NO/);
   });
 
   it('findRecheckDue: our E rows (or N: a handed-back recheck claim) with a marker, trigger E, latest revision only, with the refused request', async () => {
@@ -416,14 +416,14 @@ describe('CustomerTriggerSource SQL and rows', () => {
       {
         CUSTOMER_NO: '00012345',
         KYC_REF_NO: 'K1',
-        CIF_MOD_NO: 3,
+        SEQ_NO: 3,
         KYC_CUST_TYPE: 'R',
         PREVIOUS_REQUEST: '{"x":1}',
       },
       {
         CUSTOMER_NO: '00012346',
         KYC_REF_NO: 'K2',
-        CIF_MOD_NO: 1,
+        SEQ_NO: 1,
         KYC_CUST_TYPE: 'R',
         PREVIOUS_REQUEST: null,
       },
@@ -485,7 +485,102 @@ describe('CustomerTriggerSource SQL and rows', () => {
     assert.match(sql, / AND t.READY_TO_SCAN = :errorStatus /);
   });
 
-  it('markPicked (U -> P, or E -> P for a recheck) and markError (U/P -> E) only at the same CIF revision', async () => {
+  it("findReady: the KYC's highest staged SEQ_NO, else MOD_NO (first submission)", async () => {
+    const source = new CustomerTriggerSource(db, TABLE);
+    await source.findReady(5, false);
+    const sql = flat(db.last.sql);
+    assert.ok(
+      sql.includes(
+        'NVL((SELECT MAX(s.SEQ_NO) FROM STTM_KYC_REIS_PAYLOAD_CUSTOM s WHERE s.KYC_REF_NO = t.KYC_REF_NO), c.MOD_NO) AS SEQ_NO',
+      ),
+    );
+    assert.doesNotMatch(sql, /HIGHER_ROWS/);
+  });
+
+  it('findRevaluations: R rows once the previous submission is closed; next SEQ_NO, or the open N row', async () => {
+    const source = new CustomerTriggerSource(db, TABLE, undefined, 'W');
+    db.rows = [
+      {
+        CUSTOMER_NO: '00012345',
+        KYC_REF_NO: 'K1',
+        KYC_CUST_TYPE: 'R',
+        MAX_SEQ_NO: 2,
+        OPEN_ROWS: 0,
+        RETRY_COUNT: 0,
+      },
+      {
+        CUSTOMER_NO: '00012346',
+        KYC_REF_NO: 'K2',
+        KYC_CUST_TYPE: 'C',
+        MAX_SEQ_NO: 3,
+        OPEN_ROWS: 1,
+        RETRY_COUNT: 1,
+      },
+      {
+        CUSTOMER_NO: '00012347',
+        KYC_REF_NO: 'K3',
+        KYC_CUST_TYPE: 'R',
+        MAX_SEQ_NO: null,
+        OPEN_ROWS: null,
+        RETRY_COUNT: null,
+      },
+    ];
+    const base = { higherRows: 0, picked: false, recheck: false, revaluation: true };
+    assert.deepEqual(await source.findRevaluations(5, true), [
+      {
+        customerNo: '00012345',
+        kycRefNo: 'K1',
+        seqNo: 3,
+        customerType: 'INDIVIDUAL',
+        stagingRows: 0,
+        retryCount: 0,
+        ...base,
+      },
+      {
+        customerNo: '00012346',
+        kycRefNo: 'K2',
+        seqNo: 3,
+        customerType: 'CORPORATE',
+        stagingRows: 1,
+        retryCount: 1,
+        ...base,
+      },
+      {
+        customerNo: '00012347',
+        kycRefNo: 'K3',
+        seqNo: 1,
+        customerType: 'INDIVIDUAL',
+        stagingRows: 0,
+        retryCount: 0,
+        ...base,
+      },
+    ]);
+    assert.deepEqual(db.last.binds, {
+      newStatus: 'N',
+      revalueStatus: 'R',
+      claimedStatus: 'W',
+      doneStatus: 'S',
+      pendingWord: 'PENDING',
+      pendingAnswer: '"status":"PENDING"',
+      maxRows: 5,
+    });
+    const sql = flat(db.last.sql);
+    assert.match(sql, /WHERE t.READY_TO_SCAN = :revalueStatus /);
+    assert.match(sql, /KYC_CUST_TYPE IN \('R', 'C'\)/);
+    assert.ok(
+      sql.includes(
+        'AND NOT EXISTS (SELECT 1 FROM STTM_KYC_REIS_PAYLOAD_CUSTOM b WHERE b.KYC_REF_NO = t.KYC_REF_NO ' +
+          'AND (b.PROCESS_STATUS = :claimedStatus ' +
+          'OR (b.PROCESS_STATUS = :doneStatus AND b.REIS_FINAL_STATUS = :pendingWord) ' +
+          'OR (b.PROCESS_STATUS = :doneStatus AND b.REIS_FINAL_STATUS IS NULL AND INSTR(b.RESPONSE, :pendingAnswer) > 0)))',
+      ),
+    );
+    assert.doesNotMatch(sql, /MAKER_DT_STAMP/);
+    await source.findRevaluations(5, false);
+    assert.match(db.last.sql, /KYC_CUST_TYPE IN \('R'\)/);
+  });
+
+  it('markPicked (U / R / E -> P) and markError (U or R, or P -> E) check only the trigger letter', async () => {
     const source = new CustomerTriggerSource(db, TABLE);
     const w = work({ seqNo: 3 });
     assert.equal(await source.markPicked(w), true);
@@ -494,14 +589,15 @@ describe('CustomerTriggerSource SQL and rows', () => {
       customerNo: w.customerNo,
       kycRefNo: w.kycRefNo,
       readyStatus: 'U',
-      seqNo: 3,
     });
     assert.match(
       flat(db.last.sql),
-      /AND EXISTS \(SELECT 1 FROM STTM_CUSTOMER c WHERE c.CUSTOMER_NO = t.CUSTOMER_NO AND c.MOD_NO = :seqNo\)$/,
+      /WHERE t.CUSTOMER_NO = :customerNo AND t.KYC_REF_NO = :kycRefNo AND t.READY_TO_SCAN = :readyStatus$/,
     );
     await source.markPicked({ ...w, recheck: true });
     assert.equal(db.last.binds.readyStatus, 'E');
+    await source.markPicked({ ...w, revaluation: true });
+    assert.equal(db.last.binds.readyStatus, 'R');
 
     assert.equal(await source.markError(w), true);
     assert.deepEqual(db.last.binds, {
@@ -510,13 +606,25 @@ describe('CustomerTriggerSource SQL and rows', () => {
       kycRefNo: w.kycRefNo,
       readyStatus: 'U',
       pickedStatus: 'P',
-      seqNo: 3,
     });
+    await source.markError({ ...w, revaluation: true });
+    assert.equal(db.last.binds.readyStatus, 'R');
 
     db.rowsAffected = 2;
     assert.equal(await source.markPicked(w), false);
     db.rowsAffected = 0;
     assert.equal(await source.markError(w), false);
+  });
+
+  it('markScanTime: SCAN_TIME = SYSDATE on the trigger row', async () => {
+    const source = new CustomerTriggerSource(db, TABLE);
+    const w = work({ seqNo: 3 });
+    assert.equal(await source.markScanTime(w), true);
+    assert.deepEqual(db.last.binds, { customerNo: w.customerNo, kycRefNo: w.kycRefNo });
+    assert.equal(
+      flat(db.last.sql),
+      'UPDATE STTM_CUSTOMER_CUSTOM t SET SCAN_TIME = SYSDATE WHERE t.CUSTOMER_NO = :customerNo AND t.KYC_REF_NO = :kycRefNo',
+    );
   });
 });
 
