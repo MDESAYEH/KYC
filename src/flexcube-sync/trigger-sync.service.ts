@@ -192,7 +192,10 @@ export class TriggerSyncService {
     }
   }
 
-  /** Why the revision is refused before anything is claimed, or null. */
+  /**
+   * Why the revision is refused before anything is claimed, or null. Not a pure check: a picked revision at its
+   * attempt limit also has its staging row failed (E, MAX_ATTEMPTS_REACHED) here.
+   */
   private async refusalBeforeClaim(work: TriggerWork, key: StagingKey): Promise<string | null> {
     if (!Number.isInteger(work.seqNo) || work.seqNo < 1) return 'INVALID_CIF_MOD_NO';
     if (work.higherRows > 0) return 'HIGHER_SEQ_NO_EXISTS';
