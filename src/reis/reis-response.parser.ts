@@ -1,11 +1,10 @@
+import { isPlainObject } from '../common/is-plain-object';
 import { ReisOnboardingResponse } from './dto/reis-onboarding.response';
 import { ReisMalformedResponseError, ReisUnsupportedStatusError } from './reis.errors';
 import { ReisOnboardingStatus } from './reis-status';
 
 type Json = Record<string, unknown>;
 
-const isObject = (v: unknown): v is Json =>
-  typeof v === 'object' && v !== null && !Array.isArray(v);
 const isStatus = (v: unknown): v is ReisOnboardingStatus =>
   typeof v === 'string' && (Object.values(ReisOnboardingStatus) as string[]).includes(v);
 
@@ -27,7 +26,7 @@ export function parseJsonBody(
 
 /** Validates the authenticate response and returns the token (field `token`). */
 export function parseAuthResponse(json: unknown, correlationId?: string): string {
-  if (!isObject(json)) {
+  if (!isPlainObject(json)) {
     throw new ReisMalformedResponseError('authenticate', 'expected a JSON object', correlationId);
   }
   const token = json.token;
@@ -70,7 +69,7 @@ function optionalText(
   }
   // REIS returns a structured instruction for some decisions. Persist its exact
   // JSON representation because the downstream contract stores response text.
-  if (field === 'instruction' && isObject(v)) {
+  if (field === 'instruction' && isPlainObject(v)) {
     return JSON.stringify(v);
   }
   throw new ReisMalformedResponseError(
@@ -96,7 +95,7 @@ export function parseOnboardingResponse(
   correlationId?: string,
 ): ReisOnboardingResponse {
   const op = 'searchOnboardCustomer';
-  if (!isObject(json)) {
+  if (!isPlainObject(json)) {
     throw new ReisMalformedResponseError(op, 'expected a JSON object', correlationId);
   }
   const riskCalculationId = optionalId(json, 'riskCalculationId', correlationId);

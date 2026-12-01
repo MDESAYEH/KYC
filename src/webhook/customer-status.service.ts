@@ -1,8 +1,9 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
-import { FlexcubeUpdateStatus } from '../common/kyc-status';
+import { isPlainObject } from '../common/is-plain-object';
 import { FLEXCUBE_STATUS_UPDATER, IFlexcubeStatusUpdater } from '../flexcube/flexcube.interfaces';
+import { FlexcubeFinalStatusNotifier } from '../kyc/flexcube-final-status.notifier';
 import { KycCase } from '../persistence/kyc-case';
 import { IKycCaseRepository, KYC_CASE_REPOSITORY } from '../persistence/persistence.interfaces';
 import {
@@ -52,13 +53,16 @@ const asString = (v: unknown): string | null => (typeof v === 'string' ? v : nul
 @Injectable()
 export class CustomerStatusService {
   private readonly logger = new Logger(CustomerStatusService.name);
+  private readonly finalStatus: FlexcubeFinalStatusNotifier;
 
   constructor(
     @Inject(WEBHOOK_SECURITY_STRATEGY) private readonly security: IWebhookSecurityStrategy,
     @Inject(KYC_CASE_REPOSITORY) private readonly cases: IKycCaseRepository,
     @Inject(WEBHOOK_EVENT_REPOSITORY) private readonly events: IWebhookEventRepository,
-    @Inject(FLEXCUBE_STATUS_UPDATER) private readonly updater: IFlexcubeStatusUpdater,
-  ) {}
+    @Inject(FLEXCUBE_STATUS_UPDATER) updater: IFlexcubeStatusUpdater,
+  ) {
+    this.finalStatus = new FlexcubeFinalStatusNotifier(updater, cases);
+  }
 
   async handle(request: CustomerStatusRequest): Promise<CustomerStatusOutcome> {
     const receivedAt = new Date();
@@ -68,7 +72,7 @@ export class CustomerStatusService {
 
     // 2. Validate the callback.
     const body = request.body;
-    const isObject = typeof body === 'object' && body !== null && !Array.isArray(body);
+    const isObject = isPlainObject(body);
     const received = isObject ? (body as Record<string, unknown>) : {};
     // V1.5 names the field "Status" in its attribute table but the sample uses "status": accept
     // both. Both present with different values is malformed.
@@ -233,37 +237,15 @@ export class CustomerStatusService {
     kycCase: KycCase,
     dto: CustomerStatusDto,
   ): Promise<CustomerStatusOutcome> {
-    try {
-      await this.updater.updateStatus({
-        kycRefNo: kycCase.kycRefNo,
-        customerNo: kycCase.customerNo,
-        finalStatus: dto.status,
-        seqNo: kycCase.seqNo,
-        reisCustomerId: kycCase.reisCustomerId ?? undefined,
-        idempotencyKey: `${kycCase.internalId}:${dto.status}`,
-      });
-    } catch (error) {
-      // The REIS final status stays persisted. Only the separate FLEXCUBE update state changes.
-      await this.cases.recordFlexcubeUpdateResult(kycCase.internalId, {
-        status: FlexcubeUpdateStatus.FAILED,
-        errorCode: 'FLEXCUBE_UPDATE_FAILED',
-        errorMessage: `FLEXCUBE status update failed (${error instanceof Error ? error.name : 'Error'})`,
-      });
-      const done = await this.events.complete(event.eventId, {
-        processingResult: 'UPDATE_FAILED',
-        kycCaseInternalId: kycCase.internalId,
-        detailCode: 'FLEXCUBE_UPDATE_FAILED',
-      });
-      return this.finish(done, 'UPDATE_FAILED', kycCase.internalId);
-    }
-    await this.cases.recordFlexcubeUpdateResult(kycCase.internalId, {
-      status: FlexcubeUpdateStatus.APPLIED,
-    });
+    // The REIS final status stays persisted; a failed FLEXCUBE update only changes its own state.
+    const { applied } = await this.finalStatus.push(kycCase, dto.status);
+    const result: CustomerStatusResult = applied ? 'APPLIED' : 'UPDATE_FAILED';
     const done = await this.events.complete(event.eventId, {
-      processingResult: 'APPLIED',
+      processingResult: result,
       kycCaseInternalId: kycCase.internalId,
+      ...(applied ? {} : { detailCode: 'FLEXCUBE_UPDATE_FAILED' }),
     });
-    return this.finish(done, 'APPLIED', kycCase.internalId);
+    return this.finish(done, result, kycCase.internalId);
   }
 
   private finish(

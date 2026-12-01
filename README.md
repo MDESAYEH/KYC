@@ -38,6 +38,7 @@ Every variable is described in [.env.example](.env.example).
 | --- | --- |
 | Server (always on) | systemd unit [deploy/kyc.service](deploy/kyc.service) (`node dist/main.js`, `Restart=always`) |
 | Local development | `npm run start:dev` |
+| Offline tests (no UAT1, Oracle or REIS) | `npm test` |
 | Lint / format / type check | `npm run lint` / `npm run format` / `npx tsc --noEmit` |
 | Oracle parse-only check of every SQL statement | `npm run check:oracle-sql` |
 | Consistent copy of the local SQLite database | `npm run backup:sqlite -- <target file>` |

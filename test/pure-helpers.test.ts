@@ -15,6 +15,7 @@ import {
   assertSafeColumnName,
   assertSafeTableName,
   isUniqueViolation,
+  stagingWordFor,
   toStagingFinalStatus,
 } from '../src/flexcube/staging/flexcube-staging';
 import {
@@ -39,7 +40,7 @@ import {
   parseJsonBody,
   parseOnboardingResponse,
 } from '../src/reis/reis-response.parser';
-import { ReisFinalStatus } from '../src/reis/reis-status';
+import { ReisFinalStatus, ReisOnboardingStatus } from '../src/reis/reis-status';
 import {
   ReisApplicationError,
   ReisAuthenticationError,
@@ -686,6 +687,15 @@ describe('FLEXCUBE status words, Oracle codes and identifiers', () => {
       () => toStagingFinalStatus('PENDING' as ReisFinalStatus),
       /Unsupported REIS final status "PENDING"/,
     );
+  });
+
+  it('gives the REIS_FINAL_STATUS word of a stored answer: the decision first, else the onboarding answer', () => {
+    assert.equal(stagingWordFor(ReisFinalStatus.CUSTOMER, ReisOnboardingStatus.PENDING), 'CLEAN');
+    assert.equal(stagingWordFor(ReisFinalStatus.BLOCKED, ReisOnboardingStatus.CLEAN), 'BLOCKED');
+    assert.equal(stagingWordFor(null, ReisOnboardingStatus.CLEAN), 'CLEAN');
+    assert.equal(stagingWordFor(null, ReisOnboardingStatus.REJECT), 'BLOCKED');
+    assert.equal(stagingWordFor(null, ReisOnboardingStatus.PENDING), 'PENDING');
+    assert.equal(stagingWordFor(null, null), undefined);
   });
 
   it('extracts Oracle / node-oracledb codes and never the message', () => {

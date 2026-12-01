@@ -8,6 +8,7 @@ import {
   CanonicalKycCustomer,
   CustomerType,
 } from '../canonical';
+import { requireText } from '../canonical/field-guards';
 import {
   InvalidFieldValueError,
   MissingRequiredFieldError,
@@ -47,13 +48,13 @@ export class FlexcubeToCanonicalMapper implements IFlexcubeToCanonicalMapper {
 
   map(request: FlexcubeCustomerRequest): CanonicalKycCustomer {
     const base = {
-      kycRefNo: this.required(request.KYC_REF_NO, 'KYC_REF_NO'),
+      kycRefNo: requireText(request.KYC_REF_NO, 'KYC_REF_NO'),
       customerNo: this.optional(request.CUSTOMER_NO) ?? null,
-      accountManagerLogin: this.required(request.ACCOUNT_MANAGER_LOGIN, 'ACCOUNT_MANAGER_LOGIN'),
-      accountManagerEmail: this.required(request.ACCOUNT_MANAGER_EMAIL, 'ACCOUNT_MANAGER_EMAIL'),
+      accountManagerLogin: requireText(request.ACCOUNT_MANAGER_LOGIN, 'ACCOUNT_MANAGER_LOGIN'),
+      accountManagerEmail: requireText(request.ACCOUNT_MANAGER_EMAIL, 'ACCOUNT_MANAGER_EMAIL'),
       pep: this.yesNo(request.PEP, 'PEP'),
       productCodes: this.list(request.PRODUCT_CODES, 'PRODUCT_CODES'),
-      distributionChannel: this.required(request.DISTRIBUTION_CHANNEL, 'DISTRIBUTION_CHANNEL'),
+      distributionChannel: requireText(request.DISTRIBUTION_CHANNEL, 'DISTRIBUTION_CHANNEL'),
     };
     switch (request.CUSTOMER_TYPE) {
       case 'INDIVIDUAL':
@@ -74,16 +75,16 @@ export class FlexcubeToCanonicalMapper implements IFlexcubeToCanonicalMapper {
     const out: CanonicalIndividualCustomer = {
       ...base,
       customerType: CustomerType.INDIVIDUAL,
-      firstName: this.required(i.FIRST_NAME, 'FIRST_NAME'),
-      lastName: this.required(i.LAST_NAME, 'LAST_NAME'),
-      birthDate: this.date(this.required(i.BIRTH_DATE, 'BIRTH_DATE'), 'BIRTH_DATE'),
+      firstName: requireText(i.FIRST_NAME, 'FIRST_NAME'),
+      lastName: requireText(i.LAST_NAME, 'LAST_NAME'),
+      birthDate: this.date(requireText(i.BIRTH_DATE, 'BIRTH_DATE'), 'BIRTH_DATE'),
       relationPep: this.yesNo(i.RELATION_PEP, 'RELATION_PEP'),
-      nationality: this.required(i.NATIONALITY, 'NATIONALITY'),
-      citizenship: this.required(i.CITIZENSHIP, 'CITIZENSHIP'),
-      profession: this.required(i.PROFESSION, 'PROFESSION'),
-      accountPurpose: this.required(i.ACC_PURPOSE, 'ACC_PURPOSE'),
-      isResident: this.resident.parse(this.required(i.RESIDENT, 'RESIDENT')),
-      selectedIncomeSources: [this.required(i.FUND_SOURCE, 'FUND_SOURCE')],
+      nationality: requireText(i.NATIONALITY, 'NATIONALITY'),
+      citizenship: requireText(i.CITIZENSHIP, 'CITIZENSHIP'),
+      profession: requireText(i.PROFESSION, 'PROFESSION'),
+      accountPurpose: requireText(i.ACC_PURPOSE, 'ACC_PURPOSE'),
+      isResident: this.resident.parse(requireText(i.RESIDENT, 'RESIDENT')),
+      selectedIncomeSources: [requireText(i.FUND_SOURCE, 'FUND_SOURCE')],
       monthlyIncome: this.number(i.MONTHLY_INCOME, 'MONTHLY_INCOME'),
     };
     this.assign(out, 'birthPlace', this.optional(i.BIRTH_PLACE));
@@ -107,15 +108,15 @@ export class FlexcubeToCanonicalMapper implements IFlexcubeToCanonicalMapper {
       ...base,
       customerType: CustomerType.CORPORATE,
       // CONFIRMED: STTM_KYC_CORPORATE_CUSTOM.CRP_BUSINESS_NAME is REIS business_name.
-      businessName: this.required(c.CRP_BUSINESS_NAME, 'CRP_BUSINESS_NAME'),
-      incorporationCountry: this.required(c.PARENT_CMPNY_COUNTRY, 'PARENT_CMPNY_COUNTRY'),
+      businessName: requireText(c.CRP_BUSINESS_NAME, 'CRP_BUSINESS_NAME'),
+      incorporationCountry: requireText(c.PARENT_CMPNY_COUNTRY, 'PARENT_CMPNY_COUNTRY'),
       operationCountries: c.OPERATION_COUNTRY.map((v, n) =>
-        this.required(v, `OPERATION_COUNTRY[${n}]`),
+        requireText(v, `OPERATION_COUNTRY[${n}]`),
       ),
-      legalEntity: this.required(c.LEGAL_ENTITY, 'LEGAL_ENTITY'),
-      activity: this.required(c.ACTIVITY, 'ACTIVITY'),
-      accountPurpose: this.required(c.ACC_PURPOSE, 'ACC_PURPOSE'),
-      sourceOfIncome: this.required(c.SOURCE_OF_INCOME, 'SOURCE_OF_INCOME'),
+      legalEntity: requireText(c.LEGAL_ENTITY, 'LEGAL_ENTITY'),
+      activity: requireText(c.ACTIVITY, 'ACTIVITY'),
+      accountPurpose: requireText(c.ACC_PURPOSE, 'ACC_PURPOSE'),
+      sourceOfIncome: requireText(c.SOURCE_OF_INCOME, 'SOURCE_OF_INCOME'),
       financialInfo: this.number(c.FIN_INFO, 'FIN_INFO'),
     };
     this.assign(out, 'tradeNo', this.optional(c.TRADE_NO));
@@ -140,7 +141,7 @@ export class FlexcubeToCanonicalMapper implements IFlexcubeToCanonicalMapper {
     const seen = new Set<string>();
     return parties.map((p, n) => {
       const at = (field: string) => `RELATED_PARTIES[${n}].${field}`;
-      const kycId = this.required(p.KYC_ID, at('KYC_ID')).trim();
+      const kycId = requireText(p.KYC_ID, at('KYC_ID')).trim();
       const systemId = companyKycRefNoDashKycId(companyKycRefNo, kycId);
       if (systemId === companyKycRefNo) {
         throw new InvalidFieldValueError(
@@ -165,8 +166,8 @@ export class FlexcubeToCanonicalMapper implements IFlexcubeToCanonicalMapper {
         const out: CanonicalCorporateRelation = {
           ...common,
           relatedPartyType: CustomerType.CORPORATE,
-          businessName: this.required(p.NAME, at('NAME')),
-          nationality: this.required(p.ADDRESS_COUNTRY, at('ADDRESS_COUNTRY')),
+          businessName: requireText(p.NAME, at('NAME')),
+          nationality: requireText(p.ADDRESS_COUNTRY, at('ADDRESS_COUNTRY')),
         };
         this.assign(out, 'tradeNo', this.optional(p.TIN));
         return out;
@@ -174,21 +175,21 @@ export class FlexcubeToCanonicalMapper implements IFlexcubeToCanonicalMapper {
       const out: CanonicalIndividualRelation = {
         ...common,
         relatedPartyType: CustomerType.INDIVIDUAL,
-        firstName: this.required(p.FIRST_NAME, at('FIRST_NAME')),
-        lastName: this.required(p.LAST_NAME, at('LAST_NAME')),
+        firstName: requireText(p.FIRST_NAME, at('FIRST_NAME')),
+        lastName: requireText(p.LAST_NAME, at('LAST_NAME')),
         birthDate: this.date(
-          this.required(p.DATE_OF_BIRTH, at('DATE_OF_BIRTH')),
+          requireText(p.DATE_OF_BIRTH, at('DATE_OF_BIRTH')),
           at('DATE_OF_BIRTH'),
         ),
-        nationality: this.required(p.NATIONALITY, at('NATIONALITY')),
-        citizenship: this.required(p.ADDRESS_COUNTRY, at('ADDRESS_COUNTRY')),
-        nid: this.required(p.PASSPORT_NUMBER, at('PASSPORT_NUMBER')),
+        nationality: requireText(p.NATIONALITY, at('NATIONALITY')),
+        citizenship: requireText(p.ADDRESS_COUNTRY, at('ADDRESS_COUNTRY')),
+        nid: requireText(p.PASSPORT_NUMBER, at('PASSPORT_NUMBER')),
         issueDate: this.date(
-          this.required(p.PASSPORT_ISSUE_DATE, at('PASSPORT_ISSUE_DATE')),
+          requireText(p.PASSPORT_ISSUE_DATE, at('PASSPORT_ISSUE_DATE')),
           at('PASSPORT_ISSUE_DATE'),
         ),
         validUntil: this.date(
-          this.required(p.PASSPORT_EXPIRY_DATE, at('PASSPORT_EXPIRY_DATE')),
+          requireText(p.PASSPORT_EXPIRY_DATE, at('PASSPORT_EXPIRY_DATE')),
           at('PASSPORT_EXPIRY_DATE'),
         ),
       };
@@ -208,7 +209,7 @@ export class FlexcubeToCanonicalMapper implements IFlexcubeToCanonicalMapper {
         'expected I or C',
       );
     }
-    const code = this.required(p.RELATIONSHIP, field).trim();
+    const code = requireText(p.RELATIONSHIP, field).trim();
     const id = Object.prototype.hasOwnProperty.call(RELATIONSHIP_CODE_TO_REIS_ID, code)
       ? RELATIONSHIP_CODE_TO_REIS_ID[code]
       : undefined;
@@ -223,13 +224,6 @@ export class FlexcubeToCanonicalMapper implements IFlexcubeToCanonicalMapper {
   }
 
   // ---- helpers ---------------------------------------------------------------------------
-
-  /** Required text: must be a non-blank string. The value is passed through UNCHANGED. */
-  private required(value: unknown, field: string): string {
-    if (typeof value !== 'string' || value.trim() === '')
-      throw new MissingRequiredFieldError(field);
-    return value;
-  }
 
   /** Optional text: absent, null or blank means "not provided"; otherwise passed through unchanged. */
   private optional(value: unknown): string | undefined {
@@ -272,7 +266,7 @@ export class FlexcubeToCanonicalMapper implements IFlexcubeToCanonicalMapper {
   /** Required non-empty list of non-blank strings (e.g. PRODUCT_CODES), in the order received. */
   private list(values: unknown, field: string): string[] {
     if (!Array.isArray(values) || values.length === 0) throw new MissingRequiredFieldError(field);
-    return values.map((v, n) => this.required(v, `${field}[${n}]`));
+    return values.map((v, n) => requireText(v, `${field}[${n}]`));
   }
 }
 

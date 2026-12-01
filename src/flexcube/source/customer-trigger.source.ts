@@ -4,6 +4,7 @@ import {
   OWN_MSGID_PATTERN,
   SqlRow,
 } from '../staging/flexcube-staging';
+import { RECHECK_MARKER_BINDS, recheckMarkerCondition } from '../staging/staging-response-markers';
 import { StagingProcessStatus } from '../staging/staging-submission.repository';
 import { normalizeSyncStartDate } from './flexcube-kyc-source';
 
@@ -109,8 +110,7 @@ export const recheckDueSql = (stagingTable: string, corporate: boolean): string 
     WHERE s.PROCESS_STATUS IN (:failedStatus, :newStatus)
       AND NOT EXISTS (SELECT 1 FROM ${stagingTable} h
                        WHERE h.KYC_REF_NO = s.KYC_REF_NO AND h.SEQ_NO > s.SEQ_NO)
-      AND (INSTR(s.RESPONSE, :validationMarker) > 0 OR INSTR(s.RESPONSE, :rejectedMarker) > 0
-           OR INSTR(s.RESPONSE, :refusedAgainMarker) > 0)
+      AND ${recheckMarkerCondition('s.RESPONSE')}
       AND REGEXP_LIKE(s.MSGID, '${OWN_MSGID_PATTERN}', 'i')
       AND (s.RES_DATE IS NULL OR s.RES_DATE < SYSDATE - (:delaySeconds / 86400))
       AND t.READY_TO_SCAN = :errorStatus
@@ -118,15 +118,6 @@ export const recheckDueSql = (stagingTable: string, corporate: boolean): string 
       AND m.KYC_CUST_TYPE IN ${types(corporate)}
     ORDER BY s.RES_DATE
     FETCH FIRST :maxRows ROWS ONLY`;
-
-/** Marker of a validation failure in the staging RESPONSE (written by the poller). */
-export const VALIDATION_MARKER = '"stage":"VALIDATION"';
-/** Marker of a REIS refusal of the data (HTTP 4xx other than 401 / 403). */
-export const REJECTED_MARKER = '"error":"REIS_ONBOARDING_HTTP_ERROR"';
-/** Marker of an older poller version that refused to resend a REIS-refused revision. */
-export const REFUSED_AGAIN_MARKER = '"duplicate":"PREVIOUS_ATTEMPT_FAILED"';
-/** Every RESPONSE marker of a row the recheck may read again. */
-export const RECHECK_MARKERS = [VALIDATION_MARKER, REJECTED_MARKER, REFUSED_AGAIN_MARKER] as const;
 
 /** U (or E for a recheck) -> P only while the CIF is still at the staged revision. */
 export const markPickedSql = `UPDATE ${customerTriggerTable} t
@@ -222,9 +213,7 @@ export class CustomerTriggerSource {
       errorStatus: TRIGGER_ERROR,
       failedStatus: StagingProcessStatus.ERROR,
       newStatus: StagingProcessStatus.NEW,
-      validationMarker: VALIDATION_MARKER,
-      rejectedMarker: REJECTED_MARKER,
-      refusedAgainMarker: REFUSED_AGAIN_MARKER,
+      ...RECHECK_MARKER_BINDS,
       delaySeconds,
       maxRows,
     });

@@ -53,3 +53,16 @@ export interface SubmissionFailed {
 }
 
 export type KycSubmissionResult = SubmissionOnboarded | SubmissionDuplicate | SubmissionFailed;
+
+/**
+ * REIS' onboarding answer as the local case keeps it, for a staging row that lost its own answer (the row was
+ * recreated, or only says {"duplicate":...}). Identifiers and the status only, never REIS free text.
+ */
+export function reisAnswerFromCase(kycCase: KycCase): object {
+  return {
+    status: kycCase.reisOnboardingStatus,
+    riskCalculationId: kycCase.riskCalculationId,
+    reisId: kycCase.reisId,
+    restoredFromCase: true,
+  };
+}

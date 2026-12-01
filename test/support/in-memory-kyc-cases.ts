@@ -19,12 +19,11 @@ import {
   IKycCaseRepository,
   RETRYABLE_STATUSES,
 } from '../../src/persistence/persistence.interfaces';
-import { ReisFinalStatus, ReisOnboardingStatus } from '../../src/reis/reis-status';
-
-const IMMEDIATE_FINAL: Partial<Record<ReisOnboardingStatus, ReisFinalStatus>> = {
-  [ReisOnboardingStatus.CLEAN]: ReisFinalStatus.CUSTOMER,
-  [ReisOnboardingStatus.REJECT]: ReisFinalStatus.BLOCKED,
-};
+import {
+  IMMEDIATE_FINAL_STATUS,
+  ReisFinalStatus,
+  ReisOnboardingStatus,
+} from '../../src/reis/reis-status';
 
 const INTERNAL_FOR_ONBOARDING: Record<ReisOnboardingStatus, KycRequestStatus> = {
   [ReisOnboardingStatus.CLEAN]: KycRequestStatus.REIS_CLEAN,
@@ -141,7 +140,7 @@ export class InMemoryKycCaseRepository implements IKycCaseRepository {
       lastErrorCode: null,
       lastErrorMessage: null,
     };
-    const immediate = IMMEDIATE_FINAL[result.reisOnboardingStatus];
+    const immediate = IMMEDIATE_FINAL_STATUS[result.reisOnboardingStatus];
     if (immediate) {
       changes.finalStatus = immediate;
       changes.finalStatusAt = new Date();

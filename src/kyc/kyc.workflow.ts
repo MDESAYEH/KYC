@@ -14,6 +14,7 @@ import { IKycCaseRepository, RETRYABLE_STATUSES } from '../persistence/persisten
 import { CifIdentityError, requireCif } from '../reis/cif-identity';
 import { ReisClientError } from '../reis/reis.errors';
 import { ICanonicalToReisTransformer, IReisOnboardingClient } from '../reis/reis.interfaces';
+import { FlexcubeFinalStatusNotifier } from './flexcube-final-status.notifier';
 import {
   classifyPreReisFailure,
   classifyReisFailure,
@@ -22,6 +23,7 @@ import {
 import {
   DuplicateReason,
   KycSubmissionResult,
+  reisAnswerFromCase,
   SubmissionDuplicate,
   SubmissionFailed,
 } from './kyc-submission.result';
@@ -50,14 +52,17 @@ const DUPLICATE_REASON: Partial<Record<KycRequestStatus, DuplicateReason>> = {
  */
 export class KycWorkflow implements IKycWorkflow {
   private readonly logger = new Logger(KycWorkflow.name);
+  private readonly finalStatus: FlexcubeFinalStatusNotifier;
 
   constructor(
     private readonly mapper: IFlexcubeToCanonicalMapper,
     private readonly transformer: ICanonicalToReisTransformer,
     private readonly cases: IKycCaseRepository,
     private readonly reis: IReisOnboardingClient,
-    private readonly flexcube: IFlexcubeStatusUpdater,
-  ) {}
+    flexcube: IFlexcubeStatusUpdater,
+  ) {
+    this.finalStatus = new FlexcubeFinalStatusNotifier(flexcube, cases);
+  }
 
   async submit(
     request: FlexcubeCustomerRequest,
@@ -212,36 +217,13 @@ export class KycWorkflow implements IKycWorkflow {
     ) {
       return kycCase;
     }
-    try {
-      await this.flexcube.updateStatus({
-        kycRefNo: kycCase.kycRefNo,
-        customerNo: kycCase.customerNo,
-        finalStatus: kycCase.finalStatus,
-        seqNo: kycCase.seqNo,
-        reisCustomerId: kycCase.reisCustomerId ?? undefined,
-        idempotencyKey: `${kycCase.internalId}:${kycCase.finalStatus}`,
-      });
-    } catch (error) {
-      return this.cases.recordFlexcubeUpdateResult(kycCase.internalId, {
-        status: FlexcubeUpdateStatus.FAILED,
-        errorCode: 'FLEXCUBE_UPDATE_FAILED',
-        errorMessage: `FLEXCUBE status update failed (${error instanceof Error ? error.name : 'Error'})`,
-      });
-    }
-    return this.cases.recordFlexcubeUpdateResult(kycCase.internalId, {
-      status: FlexcubeUpdateStatus.APPLIED,
-    });
+    return (await this.finalStatus.push(kycCase, kycCase.finalStatus)).kycCase;
   }
 
   async storedAnswer(kycRefNo: string, seqNo: number): Promise<object | null> {
     const c = await this.cases.findByKycRefNo(kycRefNo);
     if (!c || c.seqNo !== seqNo || c.reisOnboardingStatus === null) return null;
-    return {
-      status: c.reisOnboardingStatus,
-      riskCalculationId: c.riskCalculationId,
-      reisId: c.reisId,
-      restoredFromCase: true,
-    };
+    return reisAnswerFromCase(c);
   }
 
   async preview(request: FlexcubeCustomerRequest): Promise<object> {

@@ -1,3 +1,5 @@
+import { isPlainObject } from '../common/is-plain-object';
+
 /** A bounded diagnostic derived from an HTTP error response. It never contains the raw body. */
 export interface ReisHttpErrorResponseDetails {
   contentType?: string;
@@ -50,8 +52,8 @@ export function summarizeReisHttpErrorResponse(
   const normalizedContentType = normalizeContentType(contentType);
   try {
     const json: unknown = JSON.parse(body);
-    if (json !== null && typeof json === 'object' && !Array.isArray(json)) {
-      const record = json as Record<string, unknown>;
+    if (isPlainObject(json)) {
+      const record = json;
       let valueTruncated = false;
       const diagnostics = DIAGNOSTIC_KEYS.flatMap((key) => {
         const value = record[key];

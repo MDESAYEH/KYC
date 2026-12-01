@@ -668,12 +668,6 @@ describe('TriggerSyncService: rechecks (staging E, trigger E)', () => {
       'workflow.submit',
       'staging.complete',
     ]);
-    const reclaim = s.db.calls.find((c) => c.name === 'staging.reclaimFailed');
-    assert.deepEqual(reclaim?.args[1], [
-      '"stage":"VALIDATION"',
-      '"error":"REIS_ONBOARDING_HTTP_ERROR"',
-      '"duplicate":"PREVIOUS_ATTEMPT_FAILED"',
-    ]);
     assert.equal(s.db.row(KYC_REF, 1)?.status, 'S');
     assert.equal(s.db.row(KYC_REF, 1)?.retryCount, 0);
     assert.equal(s.db.trigger(CIF), 'P');

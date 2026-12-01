@@ -1,10 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
-import { DataSource, EntityManager, FindOptionsWhere } from 'typeorm';
+import { DataSource, EntityManager, FindOptionsWhere, QueryDeepPartialEntity } from 'typeorm';
 import { CustomerType } from '../canonical';
 import { FlexcubeUpdateStatus, KycRequestStatus } from '../common/kyc-status';
-import { ReisFinalStatus, ReisOnboardingStatus } from '../reis/reis-status';
+import { IMMEDIATE_FINAL_STATUS, ReisFinalStatus, ReisOnboardingStatus } from '../reis/reis-status';
 import { KycCaseEntity } from './entities/kyc-case.entity';
 import {
   CaseError,
@@ -24,12 +24,6 @@ import { AmendmentOptions, IKycCaseRepository, RETRYABLE_STATUSES } from './pers
 const MAX_ERROR_CODE = 100;
 const MAX_ERROR_MESSAGE = 1000;
 const MAX_REIS_TEXT = 4000;
-
-/** Onboarding answers that are final at once (no /customerStatus webhook follows). */
-const IMMEDIATE_FINAL_STATUS: Partial<Record<ReisOnboardingStatus, ReisFinalStatus>> = {
-  [ReisOnboardingStatus.CLEAN]: ReisFinalStatus.CUSTOMER,
-  [ReisOnboardingStatus.REJECT]: ReisFinalStatus.BLOCKED,
-};
 
 const INTERNAL_STATUS_FOR_ONBOARDING: Record<ReisOnboardingStatus, KycRequestStatus> = {
   [ReisOnboardingStatus.CLEAN]: KycRequestStatus.REIS_CLEAN,
@@ -80,10 +74,13 @@ function truncate(value: string, max: number): string {
 export class TypeOrmKycCaseRepository implements IKycCaseRepository {
   constructor(@InjectDataSource() private readonly dataSource: DataSource) {}
 
+  private get repo() {
+    return this.dataSource.getRepository(KycCaseEntity);
+  }
+
   async create(input: NewKycCase): Promise<KycCase> {
     const reisSystemId = input.reisSystemId ?? input.kycRefNo;
-    const existing = await this.dataSource
-      .getRepository(KycCaseEntity)
+    const existing = await this.repo
       .createQueryBuilder('c')
       .where('c.kyc_ref_no = :kycRefNo OR c.reis_system_id = :reisSystemId', {
         kycRefNo: input.kycRefNo,
@@ -92,7 +89,7 @@ export class TypeOrmKycCaseRepository implements IKycCaseRepository {
       .getCount();
     if (existing > 0) throw new DuplicateKycCaseError(input.kycRefNo, reisSystemId);
 
-    const entity = this.dataSource.getRepository(KycCaseEntity).create({
+    const entity = this.repo.create({
       internalId: randomUUID(),
       kycRefNo: input.kycRefNo,
       customerNo: input.customerNo ?? null,
@@ -106,7 +103,7 @@ export class TypeOrmKycCaseRepository implements IKycCaseRepository {
       flexcubeUpdateStatus: FlexcubeUpdateStatus.NOT_ATTEMPTED,
     });
     try {
-      await this.dataSource.getRepository(KycCaseEntity).insert(entity);
+      await this.repo.insert(entity);
     } catch (err) {
       // Lost a race against a concurrent create: the unique indexes are the final guard.
       if (err instanceof Error && /unique/i.test(err.message)) {
@@ -118,8 +115,7 @@ export class TypeOrmKycCaseRepository implements IKycCaseRepository {
   }
 
   async findByReisCustomerId(reisCustomerId: number): Promise<KycCase | null> {
-    const rows = await this.dataSource
-      .getRepository(KycCaseEntity)
+    const rows = await this.repo
       .createQueryBuilder('c')
       .where('c.reis_id = :asText OR c.reis_customer_id = :asNumber', {
         asText: String(reisCustomerId),
@@ -135,19 +131,11 @@ export class TypeOrmKycCaseRepository implements IKycCaseRepository {
   }
 
   async updateInternalStatus(internalId: string, status: KycRequestStatus): Promise<KycCase> {
-    if (status !== KycRequestStatus.SUBMITTED_TO_REIS) {
-      return this.update(internalId, { internalRequestStatus: status });
-    }
-    // The revision goes to REIS now: its SEQ_NO is remembered, so an amendment counts it (reopenForAmendment).
-    await this.require(internalId);
-    await this.dataSource
-      .getRepository(KycCaseEntity)
-      .createQueryBuilder()
-      .update()
-      .set({ internalRequestStatus: status, sentSeqNo: () => 'seq_no' })
-      .where('internal_id = :internalId', { internalId })
-      .execute();
-    return this.require(internalId);
+    return this.update(internalId, {
+      internalRequestStatus: status,
+      // The revision goes to REIS now: its SEQ_NO is remembered, so an amendment counts it (reopenForAmendment).
+      ...(status === KycRequestStatus.SUBMITTED_TO_REIS ? { sentSeqNo: () => 'seq_no' } : {}),
+    });
   }
 
   async recordOnboardingResult(internalId: string, result: OnboardingResult): Promise<KycCase> {
@@ -189,8 +177,7 @@ export class TypeOrmKycCaseRepository implements IKycCaseRepository {
       throw new CustomerNoConflictError(internalId, current.customerNo, customerNo);
     }
     // Conditional update so two concurrent attachers cannot both win with different values.
-    const res = await this.dataSource
-      .getRepository(KycCaseEntity)
+    const res = await this.repo
       .createQueryBuilder()
       .update()
       .set({ customerNo })
@@ -205,19 +192,11 @@ export class TypeOrmKycCaseRepository implements IKycCaseRepository {
   }
 
   async recordValidationFailure(internalId: string, error: CaseError): Promise<KycCase> {
-    return this.update(internalId, {
-      internalRequestStatus: KycRequestStatus.VALIDATION_FAILED,
-      lastErrorCode: truncate(error.code, MAX_ERROR_CODE),
-      lastErrorMessage: truncate(error.message, MAX_ERROR_MESSAGE),
-    });
+    return this.recordError(internalId, KycRequestStatus.VALIDATION_FAILED, error);
   }
 
   async recordDeliveryUncertain(internalId: string, error: CaseError): Promise<KycCase> {
-    return this.update(internalId, {
-      internalRequestStatus: KycRequestStatus.DELIVERY_UNCERTAIN,
-      lastErrorCode: truncate(error.code, MAX_ERROR_CODE),
-      lastErrorMessage: truncate(error.message, MAX_ERROR_MESSAGE),
-    });
+    return this.recordError(internalId, KycRequestStatus.DELIVERY_UNCERTAIN, error);
   }
 
   async reopenForRetry(
@@ -225,8 +204,7 @@ export class TypeOrmKycCaseRepository implements IKycCaseRepository {
     customerType: CustomerType,
     statuses: readonly KycRequestStatus[] = RETRYABLE_STATUSES,
   ): Promise<KycCase | null> {
-    const res = await this.dataSource
-      .getRepository(KycCaseEntity)
+    const res = await this.repo
       .createQueryBuilder()
       .update()
       .set({
@@ -263,8 +241,7 @@ export class TypeOrmKycCaseRepository implements IKycCaseRepository {
         : 'final_status IS NOT NULL';
     // Only a closed previous submission may be replaced: a final decision exists, or REIS was never
     // reached / refused it permanently. A submission still in progress is never overwritten.
-    const res = await this.dataSource
-      .getRepository(KycCaseEntity)
+    const res = await this.repo
       .createQueryBuilder()
       .update()
       .set({
@@ -312,28 +289,13 @@ export class TypeOrmKycCaseRepository implements IKycCaseRepository {
   }
 
   async recordRetryableError(internalId: string, error: CaseError): Promise<KycCase> {
-    await this.require(internalId);
-    await this.dataSource
-      .getRepository(KycCaseEntity)
-      .createQueryBuilder()
-      .update()
-      .set({
-        internalRequestStatus: KycRequestStatus.FAILED_RETRYABLE,
-        retryCount: () => 'retry_count + 1',
-        lastErrorCode: truncate(error.code, MAX_ERROR_CODE),
-        lastErrorMessage: truncate(error.message, MAX_ERROR_MESSAGE),
-      })
-      .where('internal_id = :internalId', { internalId })
-      .execute();
-    return this.require(internalId);
+    return this.recordError(internalId, KycRequestStatus.FAILED_RETRYABLE, error, {
+      retryCount: () => 'retry_count + 1',
+    });
   }
 
   async recordPermanentError(internalId: string, error: CaseError): Promise<KycCase> {
-    return this.update(internalId, {
-      internalRequestStatus: KycRequestStatus.FAILED_PERMANENT,
-      lastErrorCode: truncate(error.code, MAX_ERROR_CODE),
-      lastErrorMessage: truncate(error.message, MAX_ERROR_MESSAGE),
-    });
+    return this.recordError(internalId, KycRequestStatus.FAILED_PERMANENT, error);
   }
 
   async applyFinalStatus(
@@ -442,7 +404,6 @@ export class TypeOrmKycCaseRepository implements IKycCaseRepository {
     internalId: string,
     result: FlexcubeUpdateResult,
   ): Promise<KycCase> {
-    await this.require(internalId);
     const now = new Date();
     const changes =
       result.status === FlexcubeUpdateStatus.APPLIED
@@ -461,26 +422,37 @@ export class TypeOrmKycCaseRepository implements IKycCaseRepository {
             flexcubeUpdateErrorMessage: truncate(result.errorMessage ?? '', MAX_ERROR_MESSAGE),
           };
     // Every recorded result is one call of the updater: count it and stamp the attempt.
-    await this.dataSource
-      .getRepository(KycCaseEntity)
-      .createQueryBuilder()
-      .update()
-      .set({
-        ...changes,
-        flexcubeUpdateAttemptCount: () => 'flexcube_update_attempt_count + 1',
-        flexcubeLastAttemptAt: now,
-      })
-      .where('internal_id = :internalId', { internalId })
-      .execute();
-    return this.require(internalId);
+    return this.update(internalId, {
+      ...changes,
+      flexcubeUpdateAttemptCount: () => 'flexcube_update_attempt_count + 1',
+      flexcubeLastAttemptAt: now,
+    });
   }
 
   // ---- internals -------------------------------------------------------------------------
 
-  private async update(internalId: string, changes: Partial<KycCaseEntity>): Promise<KycCase> {
+  /** Failure status with the error (truncated to its column); `extra` adds per-status changes. */
+  private recordError(
+    internalId: string,
+    status: KycRequestStatus,
+    error: CaseError,
+    extra: QueryDeepPartialEntity<KycCaseEntity> = {},
+  ): Promise<KycCase> {
+    return this.update(internalId, {
+      internalRequestStatus: status,
+      lastErrorCode: truncate(error.code, MAX_ERROR_CODE),
+      lastErrorMessage: truncate(error.message, MAX_ERROR_MESSAGE),
+      ...extra,
+    });
+  }
+
+  /** Unconditional update of an existing case (KycCaseNotFoundError otherwise); returns the stored case. */
+  private async update(
+    internalId: string,
+    changes: QueryDeepPartialEntity<KycCaseEntity>,
+  ): Promise<KycCase> {
     await this.require(internalId);
-    await this.dataSource
-      .getRepository(KycCaseEntity)
+    await this.repo
       .createQueryBuilder()
       .update()
       .set(changes)
