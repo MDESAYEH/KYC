@@ -31,3 +31,5 @@
 3. Account manager data in FLEXCUBE (`STTM_KYC_RETAIL_CUSTOM`): many empty, swapped or untrimmed values.
 4. A test customer that returns PENDING, to test the callback end to end.
 5. Production: separate server, HTTPS for the webhook, new tokens.
+6. After deploying the state-machine fixes of 01/12/2026: check UAT1 once for data they do not repair
+   ([state-machine-fixes-2026-12.md](state-machine-fixes-2026-12.md)).

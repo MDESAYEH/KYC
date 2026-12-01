@@ -50,6 +50,7 @@ export interface IKycCaseRepository {
    */
   findByReisCustomerId(reisCustomerId: number): Promise<KycCase | null>;
 
+  /** SUBMITTED_TO_REIS also records the case's SEQ_NO as sent to REIS (used by reopenForAmendment). */
   updateInternalStatus(internalId: string, status: KycRequestStatus): Promise<KycCase>;
 
   /** Stores the REIS onboarding result, sets the matching internal status, clears last error. */
@@ -76,7 +77,8 @@ export interface IKycCaseRepository {
    * A newer FLEXCUBE submission (higher SEQ_NO, i.e. an amendment) replaces a CLOSED previous one
    * (final status known, VALIDATION_FAILED or FAILED_PERMANENT): the case restarts at RECEIVED
    * with the new seqNo and every per-submission field cleared. Returns null - changing nothing -
-   * when the case is still in progress or the seqNo is not higher.
+   * when the case is still in progress or the seqNo is not higher. revisionCount grows by one unless the
+   * previous revision failed validation and never went to REIS.
    */
   reopenForAmendment(
     internalId: string,

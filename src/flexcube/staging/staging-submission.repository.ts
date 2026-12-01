@@ -38,7 +38,9 @@ export interface StagingKey {
  *   complete       W -> S  REIS answered (or W -> E after the last attempt); RES_DATE = now; a PENDING answer
  *                          also sets REIS_FINAL_STATUS = PENDING (the callback replaces it with CLEAN / BLOCKED)
  *   fail           N/W -> E  the KYC itself cannot be sent (data error, attempts exhausted)
- *   reclaimFailed  E -> W  recheck of a validation failure or a REIS data refusal: RETRY_COUNT reset to 0
+ *   reclaimFailed  E -> W  recheck of a validation failure or a REIS data refusal: RETRY_COUNT reset to 0. Also
+ *                  N -> W for such a row whose recheck claim recoverStale handed back (its worker died before
+ *                  the trigger was picked: the RESPONSE still carries the marker)
  *   unclaimFailed  W -> E  the recheck stopped before REIS (technical error, trigger moved)
  *
  * REIS_FINAL_STATUS is written separately (StagingFlexcubeStatusUpdater). Only our own rows (UUID MSGID) are
@@ -86,7 +88,8 @@ export class StagingSubmissionRepository {
 
   /**
    * E -> W for a recheck: only a row that failed validation or whose data REIS refused (RESPONSE carries one of
-   * the markers). RETRY_COUNT restarts at 0.
+   * the markers). Also N -> W for such a row whose earlier recheck claim recoverStale handed back. RETRY_COUNT
+   * restarts at 0.
    */
   async reclaimFailed(
     key: StagingKey,
@@ -94,13 +97,15 @@ export class StagingSubmissionRepository {
   ): Promise<boolean> {
     const { rowsAffected } = await this.db.execute(
       `UPDATE ${this.table} SET PROCESS_STATUS = :targetStatus, REQ_DATE = SYSDATE, RETRY_COUNT = 0 ` +
-        `WHERE KYC_REF_NO = :kycRefNo AND SEQ_NO = :seqNo AND PROCESS_STATUS = :sourceStatus ` +
+        `WHERE KYC_REF_NO = :kycRefNo AND SEQ_NO = :seqNo ` +
+        `AND PROCESS_STATUS IN (:sourceStatus, :recoveredStatus) ` +
         `AND (INSTR(RESPONSE, :validationMarker) > 0 OR INSTR(RESPONSE, :rejectedMarker) > 0 ` +
         `OR INSTR(RESPONSE, :refusedAgainMarker) > 0)`,
       {
         ...key,
         targetStatus: this.inProgress,
         sourceStatus: StagingProcessStatus.ERROR,
+        recoveredStatus: StagingProcessStatus.NEW,
         validationMarker: markers[0],
         rejectedMarker: markers[1],
         refusedAgainMarker: markers[2],
@@ -111,12 +116,22 @@ export class StagingSubmissionRepository {
 
   /** The revision was already answered by REIS (PROCESS_STATUS S). */
   async alreadySent(key: StagingKey): Promise<boolean> {
-    const rows = await this.db.query(
-      `SELECT COUNT(*) AS N FROM ${this.table} ` +
-        `WHERE KYC_REF_NO = :kycRefNo AND SEQ_NO = :seqNo AND PROCESS_STATUS = :doneStatus`,
-      { ...key, doneStatus: StagingProcessStatus.SUCCESS },
+    return this.exists(key, 'PROCESS_STATUS = :doneStatus', {
+      doneStatus: StagingProcessStatus.SUCCESS,
+    });
+  }
+
+  /**
+   * The revision is still open: its row waits for a claim (N), or one of our workers holds it (W; recoverStale
+   * hands it back as N if that worker died). A row someone else left at W is not open: nothing recovers it.
+   */
+  async stillOpen(key: StagingKey): Promise<boolean> {
+    return this.exists(
+      key,
+      `(PROCESS_STATUS = :newStatus OR (PROCESS_STATUS = :claimedStatus ` +
+        `AND REGEXP_LIKE(MSGID, '${OWN_MSGID_PATTERN}', 'i')))`,
+      { newStatus: StagingProcessStatus.NEW, claimedStatus: this.inProgress },
     );
-    return Number(rows[0]?.N) > 0;
   }
 
   /** S row whose stored REIS answer is PENDING (or awaiting the decision) and REIS_FINAL_STATUS empty -> PENDING. */
@@ -211,6 +226,20 @@ export class StagingSubmissionRepository {
       },
     );
     return rowsAffected;
+  }
+
+  /** The row of the revision exists and meets `condition`. */
+  private async exists(
+    key: StagingKey,
+    condition: string,
+    binds: Record<string, string>,
+  ): Promise<boolean> {
+    const rows = await this.db.query(
+      `SELECT COUNT(*) AS N FROM ${this.table} ` +
+        `WHERE KYC_REF_NO = :kycRefNo AND SEQ_NO = :seqNo AND ${condition}`,
+      { ...key, ...binds },
+    );
+    return Number(rows[0]?.N) > 0;
   }
 
   private async move(key: StagingKey, from: string, to: string, extra: string): Promise<boolean> {

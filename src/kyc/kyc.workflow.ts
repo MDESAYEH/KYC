@@ -95,11 +95,9 @@ export class KycWorkflow implements IKycWorkflow {
     // 2. Validate, normalize and transform. Any failure here means REIS is never called.
     let canonicalType: CustomerType;
     let reisRequest;
-    let customerNo: string | null;
     try {
       const canonical = this.mapper.map(request);
       canonicalType = canonical.customerType;
-      customerNo = canonical.customerNo;
       reisRequest = await this.toReisRequest(canonical);
     } catch (error) {
       const classification = classifyPreReisFailure(error);
@@ -108,7 +106,7 @@ export class KycWorkflow implements IKycWorkflow {
         // A rejected amendment never touches the previous (closed) submission's case.
         return { ...(await this.failure(classification, null)), kycCase: existing };
       }
-      return this.failBeforeReis(request, kycRefNo, existing, classification);
+      return this.failBeforeReis(request, kycRefNo, seqNo, existing, classification);
     }
     const reisSystemId = this.identityOf(request);
     if (reisSystemId === null || reisRequest.systemId !== reisSystemId) {
@@ -138,7 +136,8 @@ export class KycWorkflow implements IKycWorkflow {
         kycCase = await this.cases.create({
           kycRefNo,
           customerType: canonicalType,
-          customerNo,
+          // The trimmed CIF, as in failBeforeReis: every case stores the same value.
+          customerNo: reisSystemId,
           seqNo,
           reisSystemId,
         });
@@ -150,8 +149,8 @@ export class KycWorkflow implements IKycWorkflow {
         throw error;
       }
     }
-    if (customerNo && !kycCase.customerNo) {
-      kycCase = await this.cases.attachCustomerNo(kycCase.internalId, customerNo);
+    if (!kycCase.customerNo) {
+      kycCase = await this.cases.attachCustomerNo(kycCase.internalId, reisSystemId);
     }
 
     // 4. Call REIS once. The client authenticates afresh; retries are the poller's decision.
@@ -286,10 +285,15 @@ export class KycWorkflow implements IKycWorkflow {
     return { outcome: 'DUPLICATE', reason, kycCase };
   }
 
-  /** Persists a failure raised before REIS was contacted. */
+  /**
+   * Persists a failure raised before REIS was contacted. A new case records the submission's SEQ_NO and CIF:
+   * corrected data of the same revision is then a retry of this case, not an amendment (an amendment counts a
+   * second revision, and the callback of its PENDING answer would be quarantined).
+   */
   private async failBeforeReis(
     request: FlexcubeCustomerRequest,
     kycRefNo: string,
+    seqNo: number,
     existing: KycCase | null,
     classification: FailureClassification,
   ): Promise<KycSubmissionResult> {
@@ -299,7 +303,13 @@ export class KycWorkflow implements IKycWorkflow {
       const reisSystemId = this.identityOf(request);
       if (customerType && reisSystemId !== null) {
         try {
-          kycCase = await this.cases.create({ kycRefNo, customerType, reisSystemId });
+          kycCase = await this.cases.create({
+            kycRefNo,
+            customerType,
+            customerNo: reisSystemId,
+            seqNo,
+            reisSystemId,
+          });
         } catch (error) {
           if (error instanceof DuplicateKycCaseError) {
             const winner = await this.cases.findByKycRefNo(kycRefNo);

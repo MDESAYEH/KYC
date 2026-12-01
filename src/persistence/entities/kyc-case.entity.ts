@@ -82,6 +82,10 @@ export class KycCaseEntity {
   @Column({ name: 'revision_count', type: 'integer', default: 1 })
   revisionCount: number;
 
+  /** SEQ_NO of the last revision that went to REIS (set with SUBMITTED_TO_REIS); null = none was sent. */
+  @Column({ name: 'sent_seq_no', type: 'integer', nullable: true })
+  sentSeqNo: number | null;
+
   @Column({ name: 'retry_count', type: 'integer', default: 0 })
   retryCount: number;
 

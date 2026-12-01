@@ -322,17 +322,30 @@ for (const impl of implementations) {
         await open();
         assert.equal(await repo.reopenForAmendment(c.internalId, 9, CustomerType.INDIVIDUAL), null);
       }
-      // closed without a decision: replaced
+      // closed without a decision: replaced; a revision that failed validation never reached REIS and is not counted
       await repo.recordValidationFailure(c.internalId, err);
       assert.equal(
         (await repo.reopenForAmendment(c.internalId, 4, CustomerType.INDIVIDUAL))?.revisionCount,
-        3,
+        2,
       );
+      // REIS refused the data (it did receive it): counted
       await repo.recordPermanentError(c.internalId, err);
       assert.equal(
         (await repo.reopenForAmendment(c.internalId, 5, CustomerType.INDIVIDUAL))?.revisionCount,
-        4,
+        3,
       );
+    });
+
+    it('reopenForAmendment: a revision that went to REIS is counted even when its retry failed validation', async () => {
+      const c = await create();
+      await repo.updateInternalStatus(c.internalId, S.SUBMITTED_TO_REIS); // sent: SEQ_NO 1 reached REIS
+      await repo.recordDeliveryUncertain(c.internalId, err);
+      await repo.reopenForRetry(c.internalId, CustomerType.INDIVIDUAL);
+      await repo.recordValidationFailure(c.internalId, err); // the retry's data was invalid
+
+      const amended = await repo.reopenForAmendment(c.internalId, 2, CustomerType.INDIVIDUAL);
+      assert.equal(amended?.revisionCount, 2);
+      assert.equal(amended?.internalRequestStatus, S.RECEIVED);
     });
 
     it('applyFinalStatus: APPLIED once, then DUPLICATE (counted) or CONFLICT (original kept)', async () => {
@@ -399,7 +412,8 @@ for (const impl of implementations) {
 
     it('applyFinalStatus: a PENDING later revision is quarantined (RECONCILIATION_REQUIRED)', async () => {
       const c = await create();
-      await repo.recordValidationFailure(c.internalId, err);
+      // the first revision reached REIS (refused): the later one is a second revision
+      await repo.recordPermanentError(c.internalId, err);
       await repo.reopenForAmendment(c.internalId, 2, CustomerType.INDIVIDUAL);
       await repo.recordOnboardingResult(c.internalId, {
         reisOnboardingStatus: ReisOnboardingStatus.PENDING,

@@ -127,20 +127,20 @@ describe('StagingSubmissionRepository SQL (binds checked like OracleSqlExecutor 
     assert.equal(db.last.binds.sourceStatus, 'X');
   });
 
-  it('reclaimFailed: E -> W only with one of the markers, RETRY_COUNT back to 0', async () => {
+  it('reclaimFailed: E (or N, a handed-back recheck claim) -> W only with one of the markers, RETRY_COUNT back to 0', async () => {
     assert.equal(await repo.reclaimFailed(KEY, RECHECK_MARKERS), true);
-    assert.match(
+    assert.equal(
       flat(db.last.sql),
-      /SET PROCESS_STATUS = :targetStatus, REQ_DATE = SYSDATE, RETRY_COUNT = 0 /,
-    );
-    assert.match(
-      flat(db.last.sql),
-      /\(INSTR\(RESPONSE, :validationMarker\) > 0 OR INSTR\(RESPONSE, :rejectedMarker\) > 0 OR INSTR\(RESPONSE, :refusedAgainMarker\) > 0\)$/,
+      `UPDATE ${TABLE} SET PROCESS_STATUS = :targetStatus, REQ_DATE = SYSDATE, RETRY_COUNT = 0 ` +
+        'WHERE KYC_REF_NO = :kycRefNo AND SEQ_NO = :seqNo AND PROCESS_STATUS IN (:sourceStatus, :recoveredStatus) ' +
+        'AND (INSTR(RESPONSE, :validationMarker) > 0 OR INSTR(RESPONSE, :rejectedMarker) > 0 ' +
+        'OR INSTR(RESPONSE, :refusedAgainMarker) > 0)',
     );
     assert.deepEqual(db.last.binds, {
       ...KEY,
       targetStatus: 'W',
       sourceStatus: 'E',
+      recoveredStatus: 'N',
       validationMarker: '"stage":"VALIDATION"',
       rejectedMarker: '"error":"REIS_ONBOARDING_HTTP_ERROR"',
       refusedAgainMarker: '"duplicate":"PREVIOUS_ATTEMPT_FAILED"',
@@ -150,11 +150,32 @@ describe('StagingSubmissionRepository SQL (binds checked like OracleSqlExecutor 
   it('alreadySent counts S rows of the revision', async () => {
     db.rows = [{ N: 1 }];
     assert.equal(await repo.alreadySent(KEY), true);
+    assert.equal(
+      flat(db.last.sql),
+      `SELECT COUNT(*) AS N FROM ${TABLE} WHERE KYC_REF_NO = :kycRefNo AND SEQ_NO = :seqNo AND PROCESS_STATUS = :doneStatus`,
+    );
     assert.deepEqual(db.last.binds, { ...KEY, doneStatus: 'S' });
     db.rows = [{ N: 0 }];
     assert.equal(await repo.alreadySent(KEY), false);
     db.rows = [];
     assert.equal(await repo.alreadySent(KEY), false);
+  });
+
+  it('stillOpen counts the row of the revision at N, or at W under our own MSGID only', async () => {
+    db.rows = [{ N: 1 }];
+    assert.equal(await repo.stillOpen(KEY), true);
+    assert.equal(
+      flat(db.last.sql),
+      `SELECT COUNT(*) AS N FROM ${TABLE} WHERE KYC_REF_NO = :kycRefNo AND SEQ_NO = :seqNo ` +
+        `AND (PROCESS_STATUS = :newStatus OR (PROCESS_STATUS = :claimedStatus ` +
+        `AND REGEXP_LIKE(MSGID, '${OWN_MSGID_PATTERN}', 'i')))`,
+    );
+    assert.deepEqual(db.last.binds, { ...KEY, newStatus: 'N', claimedStatus: 'W' });
+    db.rows = [{ N: 0 }];
+    assert.equal(await repo.stillOpen(KEY), false);
+
+    await new StagingSubmissionRepository(db, TABLE, 'X').stillOpen(KEY);
+    assert.equal(db.last.binds.claimedStatus, 'X');
   });
 
   it('markPendingAnswer and repairDuplicateResponse look for their RESPONSE text', async () => {
@@ -387,7 +408,7 @@ describe('CustomerTriggerSource SQL and rows', () => {
     );
   });
 
-  it('findRecheckDue: our E rows with a marker, latest revision only, with the refused request', async () => {
+  it('findRecheckDue: our E rows (or N: a handed-back recheck claim) with a marker, trigger E, latest revision only, with the refused request', async () => {
     const source = new CustomerTriggerSource(db, TABLE);
     db.rows = [
       {
@@ -434,6 +455,8 @@ describe('CustomerTriggerSource SQL and rows', () => {
     assert.ok(!('previousRequest' in found[1]));
     assert.deepEqual(db.last.binds, {
       errorStatus: 'E',
+      failedStatus: 'E',
+      newStatus: 'N',
       validationMarker: VALIDATION_MARKER,
       rejectedMarker: REJECTED_MARKER,
       refusedAgainMarker: REFUSED_AGAIN_MARKER,
@@ -445,7 +468,7 @@ describe('CustomerTriggerSource SQL and rows', () => {
       sql,
       /NOT EXISTS \(SELECT 1 FROM STTM_KYC_REIS_PAYLOAD_CUSTOM h WHERE h.KYC_REF_NO = s.KYC_REF_NO AND h.SEQ_NO > s.SEQ_NO\)/,
     );
-    assert.match(sql, /WHERE s.PROCESS_STATUS = :errorStatus AND NOT EXISTS/);
+    assert.match(sql, /WHERE s.PROCESS_STATUS IN \(:failedStatus, :newStatus\) AND NOT EXISTS/);
     assert.ok(
       sql.includes(
         'AND (INSTR(s.RESPONSE, :validationMarker) > 0 OR INSTR(s.RESPONSE, :rejectedMarker) > 0 ' +
@@ -672,5 +695,11 @@ describe('SQL catalog (statements check:oracle-sql sends to the Oracle parser)',
     }
     assert.ok(entries.some((e) => e.name === 'updater.finalStatus'));
     assert.ok(entries.some((e) => e.name === 'staging.reclaimFailed'));
+    assert.deepEqual(entries.find((e) => e.name === 'staging.stillOpen')?.bindNames, [
+      'KYCREFNO',
+      'SEQNO',
+      'NEWSTATUS',
+      'CLAIMEDSTATUS',
+    ]);
   });
 });

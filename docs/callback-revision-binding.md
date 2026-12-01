@@ -18,6 +18,10 @@ It must never update revision 3.
 A callback is therefore applied only when its origin is **unambiguous**: exactly one revision was ever sent under that systemId
 (the first revision sent under the CIF). Otherwise it needs reconciliation.
 
+Only revisions that went to REIS are counted (01/12/2026): `kyc_case.sent_seq_no` (migration `1790000000006`) records the
+SEQ_NO each time a case is marked `SUBMITTED_TO_REIS`, and an amendment does not count a previous revision that failed
+validation without ever being sent. A revision whose retry failed validation after an uncertain delivery is still counted.
+
 Consequence to accept: for an identity that has been amended, every callback of a PENDING revision is quarantined until REIS
 provides a revision token (below). That is the safe behaviour, not a bug. There is no operator tool yet to apply a quarantined
 decision; reconcile with REIS and update the staging row by hand under the existing recovery procedure.

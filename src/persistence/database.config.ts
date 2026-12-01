@@ -9,6 +9,7 @@ import { FlexcubeUpdateStateAndWebhookAudit1790000000002 } from './migrations/17
 import { FlexcubeUpdateAttemptTracking1790000000003 } from './migrations/1790000000003-FlexcubeUpdateAttemptTracking';
 import { SubmissionSeqNo1790000000004 } from './migrations/1790000000004-SubmissionSeqNo';
 import { RevisionCount1790000000005 } from './migrations/1790000000005-RevisionCount';
+import { SentSeqNo1790000000006 } from './migrations/1790000000006-SentSeqNo';
 import { UnsupportedDatabaseError } from './persistence.errors';
 
 export const ENTITIES = [KycCaseEntity, ReferenceMappingEntity, WebhookEventEntity];
@@ -19,6 +20,7 @@ export const MIGRATIONS = [
   FlexcubeUpdateAttemptTracking1790000000003,
   SubmissionSeqNo1790000000004,
   RevisionCount1790000000005,
+  SentSeqNo1790000000006,
 ];
 
 /**

@@ -19,7 +19,9 @@ previous one ended, so two passes never overlap. A failing pass is logged and th
    (`REIS_ONBOARDING_HTTP_ERROR`), last checked more than `FLEXCUBE_SYNC_RECHECK_DELAY_MS` ago, trigger `E`, CIF still
    at that `MOD_NO`. The KYC is read and validated again, so data corrected in FLEXCUBE is sent without a new CIF
    revision. A refused request is sent again only when the request built now differs from the refused one.
-   Only the highest `SEQ_NO` of the KYC is rechecked; older rows stay `E` as history.
+   Only the highest `SEQ_NO` of the KYC is rechecked; older rows stay `E` as history. An `N` row with such a marker and
+   trigger `E` is a recheck whose process stopped before it set the trigger to `P` (step 1 handed its claim back): it
+   is rechecked the same way.
 5. Optional filter `FLEXCUBE_SYNC_CIF_ALLOWLIST`. Corporates only while the key-person type column is proven to exist.
 
 For each CIF revision:
@@ -40,7 +42,9 @@ staging row N (new MSGID, RETRY_COUNT 0) -> claimed W -> KYC details read -> tri
 | REIS refused the data (HTTP 4xx) | `E`, `RESPONSE` `detail` = REIS reason | `E` | read again every `FLEXCUBE_SYNC_RECHECK_DELAY_MS`; sent again only when the new request differs from the refused one |
 | KYC cannot be built (missing details, invalid field, CIF mismatch), never sent | `E`, `RESPONSE` stage `VALIDATION` + `detail` | `E` | read again every `FLEXCUBE_SYNC_RECHECK_DELAY_MS`; sent once the data is valid |
 | Database error before REIS | claim given back (`N`), not counted | unchanged | next pass |
-| REIS answered but the result could not be stored | stays `W` | `P` | recovered as stale, sent again |
+| Process stopped after the claim, before the trigger was set to `P` | stays `W`, then `N` (`RETRY_COUNT + 1`) after 5 minutes | stays `U`: a pass that finds the row `N` or claimed by us leaves both alone | sent by the first pass after the claim is handed back |
+| ... the same during a recheck | stays `W`, then `N` with its marker | stays `E` | rechecked again after `FLEXCUBE_SYNC_RECHECK_DELAY_MS` |
+| REIS answered but the result could not be stored | stays `W` | `P` | recovered as stale; the local case restores REIS' answer, nothing is sent again |
 | `U` again for a revision REIS already answered (`S`) | unchanged (a stored PENDING answer gets `REIS_FINAL_STATUS = PENDING`) | `P` | nothing is sent twice |
 | A higher `SEQ_NO` already exists for the KYC | unchanged | `E` | a person looks at it |
 
@@ -63,7 +67,8 @@ The database user needs SELECT on the STTM tables, INSERT / UPDATE on the stagin
 
 `flexcube.sync.started`, `flexcube.trigger.item` (`kycRefNo`, `seqNo`, `attempt`, `outcome`), `flexcube.trigger.run`
 (`found`, `sent`, `retrying`, `failed`, `skipped`), `flexcube.trigger.failed` (`kycRefNo`, `step`, error code),
-`flexcube.trigger.refused` (`kycRefNo`, `reason`), `flexcube.trigger.staleRecovered`, `flexcube.sync.failed`;
+`flexcube.trigger.refused` (`kycRefNo`, `reason`), `flexcube.trigger.stillOpen` (`kycRefNo`, `seqNo`: trigger `U`
+whose row another claim holds), `flexcube.trigger.staleRecovered`, `flexcube.sync.failed`;
 `kyc.submission.onboarded` / `failed` / `duplicate` also carry `kycRefNo` and `seqNo`. Never a name, payload, SQL or
 bind value.
 
