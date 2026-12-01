@@ -20,12 +20,12 @@ export const AWAITING_FINAL_STATUS_MARKER = '"duplicate":"AWAITING_FINAL_STATUS"
 /** The row's RESPONSE is only {"duplicate":...} (no REIS answer). */
 export const DUPLICATE_ONLY_MARKER = '{"duplicate":';
 
-/** Binds of recheckMarkerCondition: one per recheck marker. */
-export const RECHECK_MARKER_BINDS = {
+/** Binds of recheckMarkerCondition: one per recheck marker (frozen: shared by every recheck statement). */
+export const RECHECK_MARKER_BINDS = Object.freeze({
   validationMarker: VALIDATION_MARKER,
   rejectedMarker: REJECTED_MARKER,
   refusedAgainMarker: REFUSED_AGAIN_MARKER,
-};
+});
 
 /** SQL condition: `column` carries one of the recheck markers (binds: RECHECK_MARKER_BINDS). */
 export const recheckMarkerCondition = (column: string): string =>
