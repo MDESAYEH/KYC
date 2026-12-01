@@ -181,7 +181,9 @@ export class TriggerSyncService {
       return this.refuse(work, runId, 'INVALID_CIF_MOD_NO');
     }
     if (work.higherRows > 0) return this.refuse(work, runId, 'HIGHER_SEQ_NO_EXISTS');
-    if (work.retryCount >= this.options.maxAttempts) {
+    // Only a picked revision (retry pass) is refused here: a ready row's count may hold claims recoverStale handed back
+    // before the trigger was picked (REIS never called). retryOrGiveUp still ends it after that attempt.
+    if (work.picked && work.retryCount >= this.options.maxAttempts) {
       await this.staging.fail(key, { error: 'MAX_ATTEMPTS_REACHED' }).catch(() => false);
       return this.refuse(work, runId, 'MAX_ATTEMPTS_REACHED');
     }

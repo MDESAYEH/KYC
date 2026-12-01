@@ -455,6 +455,7 @@ describe('CustomerTriggerSource SQL and rows', () => {
     assert.ok(!('previousRequest' in found[1]));
     assert.deepEqual(db.last.binds, {
       errorStatus: 'E',
+      failedStatus: 'E',
       newStatus: 'N',
       validationMarker: VALIDATION_MARKER,
       rejectedMarker: REJECTED_MARKER,
@@ -467,7 +468,7 @@ describe('CustomerTriggerSource SQL and rows', () => {
       sql,
       /NOT EXISTS \(SELECT 1 FROM STTM_KYC_REIS_PAYLOAD_CUSTOM h WHERE h.KYC_REF_NO = s.KYC_REF_NO AND h.SEQ_NO > s.SEQ_NO\)/,
     );
-    assert.match(sql, /WHERE s.PROCESS_STATUS IN \(:errorStatus, :newStatus\) AND NOT EXISTS/);
+    assert.match(sql, /WHERE s.PROCESS_STATUS IN \(:failedStatus, :newStatus\) AND NOT EXISTS/);
     assert.ok(
       sql.includes(
         'AND (INSTR(s.RESPONSE, :validationMarker) > 0 OR INSTR(s.RESPONSE, :rejectedMarker) > 0 ' +

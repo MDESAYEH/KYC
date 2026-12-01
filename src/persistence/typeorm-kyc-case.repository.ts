@@ -257,7 +257,10 @@ export class TypeOrmKycCaseRepository implements IKycCaseRepository {
       .update()
       .set({
         seqNo,
-        revisionCount: () => 'revision_count + 1',
+        // A revision that failed validation never reached REIS: not counted (callback binding). Residual limit: a
+        // retry that failed validation after an uncertain delivery of the same revision is not counted either.
+        revisionCount: () =>
+          'revision_count + CASE WHEN internal_request_status = :neverSentStatus THEN 0 ELSE 1 END',
         customerType,
         internalRequestStatus: KycRequestStatus.RECEIVED,
         reisOnboardingStatus: null,
@@ -286,6 +289,7 @@ export class TypeOrmKycCaseRepository implements IKycCaseRepository {
           internalId,
           seqNo,
           closed: [KycRequestStatus.VALIDATION_FAILED, KycRequestStatus.FAILED_PERMANENT],
+          neverSentStatus: KycRequestStatus.VALIDATION_FAILED,
           ...(quiet > 0 ? { quietCutoff: cutoffText } : {}),
         },
       )

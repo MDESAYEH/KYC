@@ -322,16 +322,17 @@ for (const impl of implementations) {
         await open();
         assert.equal(await repo.reopenForAmendment(c.internalId, 9, CustomerType.INDIVIDUAL), null);
       }
-      // closed without a decision: replaced
+      // closed without a decision: replaced; a revision that failed validation never reached REIS and is not counted
       await repo.recordValidationFailure(c.internalId, err);
       assert.equal(
         (await repo.reopenForAmendment(c.internalId, 4, CustomerType.INDIVIDUAL))?.revisionCount,
-        3,
+        2,
       );
+      // REIS refused the data (it did receive it): counted
       await repo.recordPermanentError(c.internalId, err);
       assert.equal(
         (await repo.reopenForAmendment(c.internalId, 5, CustomerType.INDIVIDUAL))?.revisionCount,
-        4,
+        3,
       );
     });
 
@@ -399,7 +400,8 @@ for (const impl of implementations) {
 
     it('applyFinalStatus: a PENDING later revision is quarantined (RECONCILIATION_REQUIRED)', async () => {
       const c = await create();
-      await repo.recordValidationFailure(c.internalId, err);
+      // the first revision reached REIS (refused): the later one is a second revision
+      await repo.recordPermanentError(c.internalId, err);
       await repo.reopenForAmendment(c.internalId, 2, CustomerType.INDIVIDUAL);
       await repo.recordOnboardingResult(c.internalId, {
         reisOnboardingStatus: ReisOnboardingStatus.PENDING,

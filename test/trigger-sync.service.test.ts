@@ -950,6 +950,19 @@ describe('TriggerSyncService: a worker that died between the claim and the pick'
     assert.equal(s.db.trigger(CIF), 'P');
   });
 
+  it('a handed-back claim does not use up the last attempt: with maxAttempts 1 the revision is still sent once', async () => {
+    const s = setup({ maxAttempts: 1 });
+    newCif(s);
+    // recoverStale counted the dead claim as an attempt, although REIS was never called
+    s.db.addRow({ kycRefNo: KYC_REF, seqNo: 1, status: 'N', retryCount: 1 });
+    s.workflow.willReturn(onboarded(ReisOnboardingStatus.CLEAN));
+
+    assert.deepEqual(await s.service.runOnce(), summary({ found: 1, sent: 1 }));
+    assert.equal(s.workflow.submitted.length, 1);
+    assert.equal(s.db.row(KYC_REF, 1)?.status, 'S');
+    assert.deepEqual(logs.of('flexcube.trigger.refused'), []);
+  });
+
   it('still refuses a row another program left at W (not our MSGID: nothing would hand it back)', async () => {
     const s = setup();
     newCif(s);
@@ -1276,6 +1289,7 @@ describe('createTriggerSync (FLEXCUBE_* configuration)', () => {
           'query',
           [
             'errorStatus',
+            'failedStatus',
             'newStatus',
             'validationMarker',
             'rejectedMarker',

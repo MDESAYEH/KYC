@@ -4,6 +4,7 @@ import {
   OWN_MSGID_PATTERN,
   SqlRow,
 } from '../staging/flexcube-staging';
+import { StagingProcessStatus } from '../staging/staging-submission.repository';
 import { normalizeSyncStartDate } from './flexcube-kyc-source';
 
 /**
@@ -105,7 +106,7 @@ export const recheckDueSql = (stagingTable: string, corporate: boolean): string 
      JOIN ${customerTriggerTable} t ON t.KYC_REF_NO = s.KYC_REF_NO
      JOIN STTM_CUSTOMER c ON c.CUSTOMER_NO = t.CUSTOMER_NO AND c.MOD_NO = s.SEQ_NO
      JOIN STTM_KYC_MASTER m ON m.KYC_REF_NO = t.KYC_REF_NO
-    WHERE s.PROCESS_STATUS IN (:errorStatus, :newStatus)
+    WHERE s.PROCESS_STATUS IN (:failedStatus, :newStatus)
       AND NOT EXISTS (SELECT 1 FROM ${stagingTable} h
                        WHERE h.KYC_REF_NO = s.KYC_REF_NO AND h.SEQ_NO > s.SEQ_NO)
       AND (INSTR(s.RESPONSE, :validationMarker) > 0 OR INSTR(s.RESPONSE, :rejectedMarker) > 0
@@ -200,7 +201,7 @@ export class CustomerTriggerSource {
     delaySeconds: number,
   ): Promise<TriggerWork[]> {
     const rows = await this.db.query(this.sql.retry[corporate ? 'corporate' : 'individual'], {
-      newStatus: 'N',
+      newStatus: StagingProcessStatus.NEW,
       delaySeconds,
       pickedStatus: TRIGGER_PICKED,
       maxRows,
@@ -219,7 +220,8 @@ export class CustomerTriggerSource {
   ): Promise<TriggerWork[]> {
     const rows = await this.db.query(this.sql.recheck[corporate ? 'corporate' : 'individual'], {
       errorStatus: TRIGGER_ERROR,
-      newStatus: 'N',
+      failedStatus: StagingProcessStatus.ERROR,
+      newStatus: StagingProcessStatus.NEW,
       validationMarker: VALIDATION_MARKER,
       rejectedMarker: REJECTED_MARKER,
       refusedAgainMarker: REFUSED_AGAIN_MARKER,

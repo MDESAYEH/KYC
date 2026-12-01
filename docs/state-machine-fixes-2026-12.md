@@ -8,18 +8,16 @@ FCUBS' word).
 ## 1. Validation failure at `MOD_NO > 1`
 
 Fixed: a case created by a validation failure keeps the submission's `SEQ_NO` and CIF, so corrected data of the same
-revision is a retry of that case, not an amendment.
+revision is a retry of that case, not an amendment. An amendment of a case whose revision failed validation (never sent
+to REIS) does not count that revision either, so a case stored earlier with `seq_no` 1 needs no repair before its data
+is corrected.
 
-Not repaired: a case stored earlier has `seq_no` 1 and `customer_no` NULL. When its revision is higher, the corrected
-send is an amendment (`revision_count` 2) and the callback of a `PENDING` answer is quarantined
-(`RECONCILIATION_REQUIRED`, HTTP 409, `REIS_FINAL_STATUS` stays `PENDING`). CLEAN and REJECT answers are not affected.
+Not repaired: a case whose corrected send already happened before this fix was counted as a second revision
+(`revision_count` 2), and the callback of its `PENDING` answer is quarantined (`RECONCILIATION_REQUIRED`, HTTP 409,
+`REIS_FINAL_STATUS` stays `PENDING`). CLEAN and REJECT answers are not affected.
 
 In the case database (`DB_SQLITE_PATH`):
 
-- Not sent yet:
-  `SELECT kyc_ref_no FROM kyc_case WHERE internal_request_status = 'VALIDATION_FAILED' AND seq_no = 1 AND customer_no IS NULL;`
-  When the staging table holds no `SEQ_NO` 1 for that `KYC_REF_NO` but a higher one (`E`, stage `VALIDATION`), setting
-  `kyc_case.seq_no` to that `SEQ_NO` before the data is corrected makes the corrected send a retry.
 - Already sent and quarantined:
   `SELECT kyc_ref_no, seq_no FROM kyc_case WHERE internal_request_status = 'REIS_PENDING' AND revision_count > 1;`
   When only one `SEQ_NO` of the KYC ever reached REIS (one staging row with a `REQUEST`), setting `revision_count` to 1

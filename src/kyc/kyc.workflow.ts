@@ -95,11 +95,9 @@ export class KycWorkflow implements IKycWorkflow {
     // 2. Validate, normalize and transform. Any failure here means REIS is never called.
     let canonicalType: CustomerType;
     let reisRequest;
-    let customerNo: string | null;
     try {
       const canonical = this.mapper.map(request);
       canonicalType = canonical.customerType;
-      customerNo = canonical.customerNo;
       reisRequest = await this.toReisRequest(canonical);
     } catch (error) {
       const classification = classifyPreReisFailure(error);
@@ -138,7 +136,8 @@ export class KycWorkflow implements IKycWorkflow {
         kycCase = await this.cases.create({
           kycRefNo,
           customerType: canonicalType,
-          customerNo,
+          // The trimmed CIF, as in failBeforeReis: every case stores the same value.
+          customerNo: reisSystemId,
           seqNo,
           reisSystemId,
         });
@@ -150,8 +149,8 @@ export class KycWorkflow implements IKycWorkflow {
         throw error;
       }
     }
-    if (customerNo && !kycCase.customerNo) {
-      kycCase = await this.cases.attachCustomerNo(kycCase.internalId, customerNo);
+    if (!kycCase.customerNo) {
+      kycCase = await this.cases.attachCustomerNo(kycCase.internalId, reisSystemId);
     }
 
     // 4. Call REIS once. The client authenticates afresh; retries are the poller's decision.

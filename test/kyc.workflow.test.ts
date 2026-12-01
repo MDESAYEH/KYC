@@ -503,21 +503,25 @@ describe('KycWorkflow.submit: validation before REIS', () => {
     );
   });
 
-  it('a HIGHER SEQ_NO after a validation failure is still an amendment of the case', async () => {
+  it('a HIGHER SEQ_NO after a validation failure is an amendment that does not count the unsent revision: its PENDING callback is applied', async () => {
     const s = setup();
     failed(await s.workflow.submit(request(withoutBirthDate), { seqNo: 4 }));
     s.cases.calls.length = 0;
-    s.reis.answer(answer(ReisOnboardingStatus.CLEAN));
+    s.reis.answer(answer(ReisOnboardingStatus.PENDING));
 
     const result = onboarded(await s.workflow.submit(request(), { seqNo: 5 }));
 
     assert.equal(s.cases.calls[1], 'reopenForAmendment');
     assert.equal(result.kycCase.seqNo, 5);
-    // counted as a second revision although REIS never saw SEQ_NO 4 (conservative: see callback-revision-binding.md)
-    assert.equal(result.kycCase.revisionCount, 2);
+    // REIS never saw SEQ_NO 4: one revision ever sent under the CIF, so the callback has a single origin
+    assert.equal(result.kycCase.revisionCount, 1);
+    assert.equal(
+      (await s.cases.applyFinalStatus(CIF, ReisFinalStatus.CUSTOMER)).outcome,
+      'APPLIED',
+    );
   });
 
-  it('a case stored before this fix (SEQ_NO 1 for revision 4) still makes the corrected send an amendment, until repaired', async () => {
+  it('a case stored before the bug 1 fix (SEQ_NO 1 for revision 4): the corrected send is an amendment that does not count the unsent revision', async () => {
     const legacy = () =>
       kycCase({ internalRequestStatus: S.VALIDATION_FAILED, customerNo: null, seqNo: 1 });
 
@@ -525,10 +529,10 @@ describe('KycWorkflow.submit: validation before REIS', () => {
     s.cases.seed(legacy());
     s.reis.answer(answer(ReisOnboardingStatus.PENDING));
     const sent = onboarded(await s.workflow.submit(request(), { seqNo: 4 }));
-    assert.equal(sent.kycCase.revisionCount, 2);
+    assert.equal(sent.kycCase.revisionCount, 1);
     assert.equal(
       (await s.cases.applyFinalStatus(CIF, ReisFinalStatus.CUSTOMER)).outcome,
-      'RECONCILIATION_REQUIRED',
+      'APPLIED',
     );
 
     // repaired by hand before the corrected data is sent: seq_no = the staging SEQ_NO of the failed revision

@@ -197,7 +197,11 @@ export class InMemoryKycCaseRepository implements IKycCaseRepository {
     if (!current || current.seqNo >= seqNo || !closed) return null;
     return this.change(internalId, {
       seqNo,
-      revisionCount: current.revisionCount + 1,
+      // A revision that failed validation never reached REIS: not counted (same rule as the TypeORM repository).
+      revisionCount:
+        current.internalRequestStatus === KycRequestStatus.VALIDATION_FAILED
+          ? current.revisionCount
+          : current.revisionCount + 1,
       customerType,
       internalRequestStatus: KycRequestStatus.RECEIVED,
       reisOnboardingStatus: null,
