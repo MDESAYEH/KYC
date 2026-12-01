@@ -548,6 +548,27 @@ describe('KycWorkflow.submit: validation before REIS', () => {
     );
   });
 
+  it('a revision that may have reached REIS (uncertain delivery) still counts when its retry fails validation', async () => {
+    const s = setup();
+    s.reis.answer(new ReisTimeoutError('searchOnboardCustomer', 30000));
+    assert.equal(
+      failed(await s.workflow.submit(request(), { seqNo: 4 })).persistedStatus,
+      S.DELIVERY_UNCERTAIN,
+    );
+    // the retry of the same revision: its data is invalid now
+    failed(await s.workflow.submit(request(withoutBirthDate), { seqNo: 4 }));
+    s.reis.answer(answer(ReisOnboardingStatus.PENDING));
+
+    const result = onboarded(await s.workflow.submit(request(), { seqNo: 5 }));
+
+    // REIS may hold SEQ_NO 4: a late callback of it must not be applied to SEQ_NO 5
+    assert.equal(result.kycCase.revisionCount, 2);
+    assert.equal(
+      (await s.cases.applyFinalStatus(CIF, ReisFinalStatus.CUSTOMER)).outcome,
+      'RECONCILIATION_REQUIRED',
+    );
+  });
+
   const invalid: [string, (r: FlexcubeCustomerRequest) => void, string, string][] = [
     [
       'an unmapped reference value (the value is never repeated)',

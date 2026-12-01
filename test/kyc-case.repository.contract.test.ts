@@ -336,6 +336,18 @@ for (const impl of implementations) {
       );
     });
 
+    it('reopenForAmendment: a revision that went to REIS is counted even when its retry failed validation', async () => {
+      const c = await create();
+      await repo.updateInternalStatus(c.internalId, S.SUBMITTED_TO_REIS); // sent: SEQ_NO 1 reached REIS
+      await repo.recordDeliveryUncertain(c.internalId, err);
+      await repo.reopenForRetry(c.internalId, CustomerType.INDIVIDUAL);
+      await repo.recordValidationFailure(c.internalId, err); // the retry's data was invalid
+
+      const amended = await repo.reopenForAmendment(c.internalId, 2, CustomerType.INDIVIDUAL);
+      assert.equal(amended?.revisionCount, 2);
+      assert.equal(amended?.internalRequestStatus, S.RECEIVED);
+    });
+
     it('applyFinalStatus: APPLIED once, then DUPLICATE (counted) or CONFLICT (original kept)', async () => {
       const c = await pendingCase();
 

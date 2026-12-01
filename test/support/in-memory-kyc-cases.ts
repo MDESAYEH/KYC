@@ -40,12 +40,21 @@ const cut = (value: string, max: number) => (value.length > max ? value.slice(0,
  */
 export class InMemoryKycCaseRepository implements IKycCaseRepository {
   private readonly cases = new Map<string, KycCase>();
+  /** SEQ_NO last marked SUBMITTED_TO_REIS per case (the TypeORM repository's sent_seq_no column). */
+  private readonly sent = new Map<string, number>();
   /** Repository methods called, in order. */
   readonly calls: string[] = [];
 
-  /** Test setup: stores the case exactly as given. */
+  /**
+   * Test setup: stores the case exactly as given. Its revision counts as sent to REIS, except a VALIDATION_FAILED
+   * case without CIF (the back-fill rule of migration 1790000000006).
+   */
   seed(kycCase: KycCase): KycCase {
     this.cases.set(kycCase.internalId, structuredClone(kycCase));
+    const neverSent =
+      kycCase.internalRequestStatus === KycRequestStatus.VALIDATION_FAILED &&
+      kycCase.customerNo === null;
+    if (!neverSent) this.sent.set(kycCase.internalId, kycCase.seqNo);
     return structuredClone(kycCase);
   }
 
@@ -118,7 +127,10 @@ export class InMemoryKycCaseRepository implements IKycCaseRepository {
 
   async updateInternalStatus(internalId: string, status: KycRequestStatus): Promise<KycCase> {
     this.calls.push('updateInternalStatus');
-    return this.change(internalId, { internalRequestStatus: status });
+    const updated = this.change(internalId, { internalRequestStatus: status });
+    // The revision goes to REIS now (same rule as the TypeORM repository).
+    if (status === KycRequestStatus.SUBMITTED_TO_REIS) this.sent.set(internalId, updated.seqNo);
+    return updated;
   }
 
   async recordOnboardingResult(internalId: string, result: OnboardingResult): Promise<KycCase> {
@@ -197,9 +209,10 @@ export class InMemoryKycCaseRepository implements IKycCaseRepository {
     if (!current || current.seqNo >= seqNo || !closed) return null;
     return this.change(internalId, {
       seqNo,
-      // A revision that failed validation never reached REIS: not counted (same rule as the TypeORM repository).
+      // Counted unless the previous revision failed validation and never went to REIS (same rule as TypeORM).
       revisionCount:
-        current.internalRequestStatus === KycRequestStatus.VALIDATION_FAILED
+        current.internalRequestStatus === KycRequestStatus.VALIDATION_FAILED &&
+        this.sent.get(internalId) !== current.seqNo
           ? current.revisionCount
           : current.revisionCount + 1,
       customerType,

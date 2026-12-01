@@ -135,7 +135,19 @@ export class TypeOrmKycCaseRepository implements IKycCaseRepository {
   }
 
   async updateInternalStatus(internalId: string, status: KycRequestStatus): Promise<KycCase> {
-    return this.update(internalId, { internalRequestStatus: status });
+    if (status !== KycRequestStatus.SUBMITTED_TO_REIS) {
+      return this.update(internalId, { internalRequestStatus: status });
+    }
+    // The revision goes to REIS now: its SEQ_NO is remembered, so an amendment counts it (reopenForAmendment).
+    await this.require(internalId);
+    await this.dataSource
+      .getRepository(KycCaseEntity)
+      .createQueryBuilder()
+      .update()
+      .set({ internalRequestStatus: status, sentSeqNo: () => 'seq_no' })
+      .where('internal_id = :internalId', { internalId })
+      .execute();
+    return this.require(internalId);
   }
 
   async recordOnboardingResult(internalId: string, result: OnboardingResult): Promise<KycCase> {
@@ -257,10 +269,11 @@ export class TypeOrmKycCaseRepository implements IKycCaseRepository {
       .update()
       .set({
         seqNo,
-        // A revision that failed validation never reached REIS: not counted (callback binding). Residual limit: a
-        // retry that failed validation after an uncertain delivery of the same revision is not counted either.
+        // Counted unless the previous revision failed validation and never went to REIS (its SEQ_NO was never marked
+        // SUBMITTED_TO_REIS): a callback can only come from a revision REIS received (callback binding, B5).
         revisionCount: () =>
-          'revision_count + CASE WHEN internal_request_status = :neverSentStatus THEN 0 ELSE 1 END',
+          'revision_count + CASE WHEN internal_request_status = :neverSentStatus ' +
+          'AND (sent_seq_no IS NULL OR sent_seq_no <> seq_no) THEN 0 ELSE 1 END',
         customerType,
         internalRequestStatus: KycRequestStatus.RECEIVED,
         reisOnboardingStatus: null,

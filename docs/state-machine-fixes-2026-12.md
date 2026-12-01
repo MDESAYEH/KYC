@@ -8,9 +8,12 @@ FCUBS' word).
 ## 1. Validation failure at `MOD_NO > 1`
 
 Fixed: a case created by a validation failure keeps the submission's `SEQ_NO` and CIF, so corrected data of the same
-revision is a retry of that case, not an amendment. An amendment of a case whose revision failed validation (never sent
-to REIS) does not count that revision either, so a case stored earlier with `seq_no` 1 needs no repair before its data
-is corrected.
+revision is a retry of that case, not an amendment. An amendment does not count a previous revision that failed
+validation and never went to REIS: `kyc_case.sent_seq_no` (migration `1790000000006`, run by `npm run migration:run` at
+deployment) records the `SEQ_NO` each time a case is marked `SUBMITTED_TO_REIS`, so a revision whose retry failed
+validation after an uncertain delivery is still counted. The migration treats a `VALIDATION_FAILED` case without
+`customer_no` as never sent (the CIF is attached before a send), so a case stored earlier with `seq_no` 1 needs no
+repair before its data is corrected.
 
 Not repaired: a case whose corrected send already happened before this fix was counted as a second revision
 (`revision_count` 2), and the callback of its `PENDING` answer is quarantined (`RECONCILIATION_REQUIRED`, HTTP 409,
