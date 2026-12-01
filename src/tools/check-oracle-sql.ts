@@ -1,5 +1,5 @@
 import { loadConfiguration } from '../config/configuration';
-import { loadEnvFile } from '../config/load-env-file';
+import { runCli } from '../config/run-cli';
 import { oraCode } from '../flexcube/oracle-error';
 import { createFlexcubeSqlExecutor } from '../flexcube/staging/flexcube-status-updater.factory';
 import { OracleSqlExecutor } from '../flexcube/staging/oracle-sql-executor';
@@ -48,7 +48,6 @@ export async function checkOracleSql(
 }
 
 async function main(): Promise<void> {
-  loadEnvFile();
   const config = loadConfiguration();
   const db = createFlexcubeSqlExecutor(config.flexcube);
   if (!(db instanceof OracleSqlExecutor)) throw new Error('FLEXCUBE_DB_* is not configured');
@@ -77,9 +76,4 @@ async function main(): Promise<void> {
   }
 }
 
-if (require.main === module) {
-  main().catch((err: unknown) => {
-    console.error(oraCode(err));
-    process.exit(1);
-  });
-}
+if (require.main === module) runCli(main, oraCode);

@@ -75,14 +75,6 @@ export class TypeOrmReferenceMappingRepository implements IReferenceMappingRepos
     return this.mustFind(input.mappingType, input.flexcubeValue);
   }
 
-  async list(type?: ReferenceMappingType): Promise<ReferenceMappingEntry[]> {
-    const rows = await this.repo.find({
-      where: type ? { mappingType: type } : {},
-      order: { mappingType: 'ASC', flexcubeValue: 'ASC' },
-    });
-    return rows.map(toDomain);
-  }
-
   private async mustFind(
     type: ReferenceMappingType,
     flexcubeValue: string,

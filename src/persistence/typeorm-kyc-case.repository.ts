@@ -4,10 +4,12 @@ import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource, EntityManager, FindOptionsWhere, QueryDeepPartialEntity } from 'typeorm';
 import { CustomerType } from '../canonical';
 import { FlexcubeUpdateStatus, KycRequestStatus } from '../common/kyc-status';
+import { truncate } from '../common/truncate';
 import { IMMEDIATE_FINAL_STATUS, ReisFinalStatus, ReisOnboardingStatus } from '../reis/reis-status';
 import { KycCaseEntity } from './entities/kyc-case.entity';
 import {
   CaseError,
+  FinalStatusOutcome,
   FinalStatusResult,
   FlexcubeUpdateResult,
   KycCase,
@@ -19,7 +21,7 @@ import {
   DuplicateKycCaseError,
   KycCaseNotFoundError,
 } from './persistence.errors';
-import { AmendmentOptions, IKycCaseRepository, RETRYABLE_STATUSES } from './persistence.interfaces';
+import { IKycCaseRepository, RETRYABLE_STATUSES } from './persistence.interfaces';
 
 const MAX_ERROR_CODE = 100;
 const MAX_ERROR_MESSAGE = 1000;
@@ -65,8 +67,37 @@ function toDomain(e: KycCaseEntity): KycCase {
   };
 }
 
-function truncate(value: string, max: number): string {
-  return value.length > max ? value.slice(0, max) : value;
+/**
+ * Why a /customerStatus callback must leave this case alone, or null when it may be applied or compared.
+ *  - a different REIS customerId than the stored one is never overwritten;
+ *  - CLEAN / REJECT were final in the onboarding response: REIS sends no callback for them;
+ *  - without a stored decision, only a REIS_PENDING case of a single revision takes one: an uncertain delivery
+ *    needs reconciliation (Bank / REIS decision), and with more than one revision sent under the systemId a late
+ *    callback of an earlier revision cannot be told from the current one (B5): never guess.
+ */
+function callbackRefusal(
+  current: KycCase,
+  reisCustomerId?: number | null,
+): FinalStatusOutcome | null {
+  if (
+    reisCustomerId != null &&
+    current.reisCustomerId !== null &&
+    current.reisCustomerId !== reisCustomerId
+  ) {
+    return 'CUSTOMER_ID_MISMATCH';
+  }
+  if (
+    current.internalRequestStatus === KycRequestStatus.REIS_CLEAN ||
+    current.internalRequestStatus === KycRequestStatus.REIS_REJECTED
+  ) {
+    return 'INCONSISTENT_STATE';
+  }
+  if (current.finalStatus !== null) return null;
+  if (current.internalRequestStatus === KycRequestStatus.DELIVERY_UNCERTAIN) {
+    return 'RECONCILIATION_REQUIRED';
+  }
+  if (current.internalRequestStatus !== KycRequestStatus.REIS_PENDING) return 'INCONSISTENT_STATE';
+  return current.revisionCount > 1 ? 'RECONCILIATION_REQUIRED' : null;
 }
 
 /** TypeORM implementation. The ORM never leaves the persistence module. */
@@ -226,19 +257,7 @@ export class TypeOrmKycCaseRepository implements IKycCaseRepository {
     internalId: string,
     seqNo: number,
     customerType: CustomerType,
-    options: AmendmentOptions = {},
   ): Promise<KycCase | null> {
-    // Quiet period (opt-in, default none): a REIS decision that is final may still be repeated by a late
-    // callback (REIS retries until it gets a 200). The callback carries no revision, so it would be
-    // applied to the NEXT revision of the same identity. Holding the next revision for a while after
-    // the final decision lets such repeats drain first. Held = null, nothing changed.
-    const quiet = options.quietPeriodMs ?? 0;
-    const cutoff = new Date((options.now ?? new Date()).getTime() - quiet);
-    const cutoffText = cutoff.toISOString().replace('T', ' ').replace('Z', '');
-    const finalCondition =
-      quiet > 0
-        ? '(final_status IS NOT NULL AND final_status_at <= :quietCutoff)'
-        : 'final_status IS NOT NULL';
     // Only a closed previous submission may be replaced: a final decision exists, or REIS was never
     // reached / refused it permanently. A submission still in progress is never overwritten.
     const res = await this.repo
@@ -273,14 +292,13 @@ export class TypeOrmKycCaseRepository implements IKycCaseRepository {
         lastErrorMessage: null,
       })
       .where(
-        `internal_id = :internalId AND seq_no < :seqNo AND (${finalCondition} OR ` +
+        'internal_id = :internalId AND seq_no < :seqNo AND (final_status IS NOT NULL OR ' +
           'internal_request_status IN (:...closed))',
         {
           internalId,
           seqNo,
           closed: [KycRequestStatus.VALIDATION_FAILED, KycRequestStatus.FAILED_PERMANENT],
           neverSentStatus: KycRequestStatus.VALIDATION_FAILED,
-          ...(quiet > 0 ? { quietCutoff: cutoffText } : {}),
         },
       )
       .execute();
@@ -312,92 +330,17 @@ export class TypeOrmKycCaseRepository implements IKycCaseRepository {
       (await this.findByCifWithoutLeadingZeros(manager, reisSystemId));
     if (!current) return { outcome: 'UNKNOWN_CASE', kycCase: null };
 
-    // Identity check first: a different REIS customerId than the stored one is never overwritten.
+    const refused = callbackRefusal(current, reisCustomerId);
+    if (refused) return { outcome: refused, kycCase: current };
+
     if (
-      reisCustomerId != null &&
-      current.reisCustomerId !== null &&
-      current.reisCustomerId !== reisCustomerId
+      current.finalStatus === null &&
+      (await this.storeFirstFinalStatus(manager, current, status, reisCustomerId))
     ) {
-      return { outcome: 'CUSTOMER_ID_MISMATCH', kycCase: current };
+      return { outcome: 'APPLIED', kycCase: await this.requireIn(manager, current.internalId) };
     }
-
-    // CLEAN / REJECT were final in the onboarding response: Reis sends no webhook for them, so a
-    // callback is unexpected and never touches the stored decision.
-    if (
-      current.internalRequestStatus === KycRequestStatus.REIS_CLEAN ||
-      current.internalRequestStatus === KycRequestStatus.REIS_REJECTED
-    ) {
-      return { outcome: 'INCONSISTENT_STATE', kycCase: current };
-    }
-
-    if (current.finalStatus === null) {
-      // A final status is only expected after REIS answered PENDING. Anything else is left alone.
-      if (current.internalRequestStatus === KycRequestStatus.DELIVERY_UNCERTAIN) {
-        // REIS may have processed an onboarding we could not confirm. Whether a final callback may
-        // reconcile it is TBD (Bank/REIS decision): nothing is applied, the callback is audited.
-        return { outcome: 'RECONCILIATION_REQUIRED', kycCase: current };
-      }
-      if (current.internalRequestStatus !== KycRequestStatus.REIS_PENDING) {
-        return { outcome: 'INCONSISTENT_STATE', kycCase: current };
-      }
-      // B5: the callback carries no revision. With a single revision ever sent under this systemId there is
-      // exactly one possible origin. With more, a delayed / duplicate callback of an EARLIER revision is
-      // indistinguishable from the answer to the current one: never guess, quarantine and reconcile.
-      if (current.revisionCount > 1) {
-        return { outcome: 'RECONCILIATION_REQUIRED', kycCase: current };
-      }
-      const res = await manager
-        .getRepository(KycCaseEntity)
-        .createQueryBuilder()
-        .update()
-        .set({
-          finalStatus: status,
-          finalStatusAt: new Date(),
-          finalStatusReceivedCount: 1,
-          internalRequestStatus: KycRequestStatus.FINALIZED,
-          // The REIS decision is stored; the FLEXCUBE update is tracked separately from here on.
-          flexcubeUpdateStatus: FlexcubeUpdateStatus.PENDING,
-          ...(reisCustomerId != null && current.reisCustomerId === null ? { reisCustomerId } : {}),
-        })
-        .where(
-          'internal_id = :id AND final_status IS NULL AND internal_request_status = :pending',
-          { id: current.internalId, pending: KycRequestStatus.REIS_PENDING },
-        )
-        .execute();
-      if (res.affected) {
-        return { outcome: 'APPLIED', kycCase: await this.requireIn(manager, current.internalId) };
-      }
-      // A concurrent callback won the race: fall through and compare with its result.
-    }
-
-    const latest = await this.requireIn(manager, current.internalId);
-    if (latest.finalStatus === null) {
-      return {
-        outcome:
-          latest.internalRequestStatus === KycRequestStatus.DELIVERY_UNCERTAIN
-            ? 'RECONCILIATION_REQUIRED'
-            : 'INCONSISTENT_STATE',
-        kycCase: latest,
-      };
-    }
-    if (latest.finalStatus === status) {
-      await manager
-        .getRepository(KycCaseEntity)
-        .createQueryBuilder()
-        .update()
-        .set({ finalStatusReceivedCount: () => 'final_status_received_count + 1' })
-        .where('internal_id = :id', { id: latest.internalId })
-        .execute();
-      return { outcome: 'DUPLICATE', kycCase: await this.requireIn(manager, latest.internalId) };
-    }
-    await manager
-      .getRepository(KycCaseEntity)
-      .createQueryBuilder()
-      .update()
-      .set({ conflictingFinalStatus: status })
-      .where('internal_id = :id', { id: latest.internalId })
-      .execute();
-    return { outcome: 'CONFLICT', kycCase: await this.requireIn(manager, latest.internalId) };
+    // A final status was stored before, or a concurrent callback just won the race: compare with it.
+    return this.compareWithStoredFinalStatus(manager, current.internalId, status);
   }
 
   async recordFlexcubeUpdateResult(
@@ -459,6 +402,68 @@ export class TypeOrmKycCaseRepository implements IKycCaseRepository {
       .where('internal_id = :internalId', { internalId })
       .execute();
     return this.require(internalId);
+  }
+
+  /** The first final status of a REIS_PENDING case; false when a concurrent callback stored one first. */
+  private async storeFirstFinalStatus(
+    manager: EntityManager,
+    current: KycCase,
+    status: ReisFinalStatus,
+    reisCustomerId?: number | null,
+  ): Promise<boolean> {
+    const res = await manager
+      .getRepository(KycCaseEntity)
+      .createQueryBuilder()
+      .update()
+      .set({
+        finalStatus: status,
+        finalStatusAt: new Date(),
+        finalStatusReceivedCount: 1,
+        internalRequestStatus: KycRequestStatus.FINALIZED,
+        // The REIS decision is stored; the FLEXCUBE update is tracked separately from here on.
+        flexcubeUpdateStatus: FlexcubeUpdateStatus.PENDING,
+        ...(reisCustomerId != null && current.reisCustomerId === null ? { reisCustomerId } : {}),
+      })
+      .where('internal_id = :id AND final_status IS NULL AND internal_request_status = :pending', {
+        id: current.internalId,
+        pending: KycRequestStatus.REIS_PENDING,
+      })
+      .execute();
+    return Boolean(res.affected);
+  }
+
+  /** The same status again counts a duplicate; a different one is flagged, the stored decision is kept. */
+  private async compareWithStoredFinalStatus(
+    manager: EntityManager,
+    internalId: string,
+    status: ReisFinalStatus,
+  ): Promise<FinalStatusResult> {
+    const latest = await this.requireIn(manager, internalId);
+    if (latest.finalStatus === null) {
+      return {
+        outcome:
+          latest.internalRequestStatus === KycRequestStatus.DELIVERY_UNCERTAIN
+            ? 'RECONCILIATION_REQUIRED'
+            : 'INCONSISTENT_STATE',
+        kycCase: latest,
+      };
+    }
+    const duplicate = latest.finalStatus === status;
+    await manager
+      .getRepository(KycCaseEntity)
+      .createQueryBuilder()
+      .update()
+      .set(
+        duplicate
+          ? { finalStatusReceivedCount: () => 'final_status_received_count + 1' }
+          : { conflictingFinalStatus: status },
+      )
+      .where('internal_id = :id', { id: latest.internalId })
+      .execute();
+    return {
+      outcome: duplicate ? 'DUPLICATE' : 'CONFLICT',
+      kycCase: await this.requireIn(manager, latest.internalId),
+    };
   }
 
   private async findOne(where: FindOptionsWhere<KycCaseEntity>): Promise<KycCase | null> {

@@ -88,7 +88,6 @@ function optionalText(
  *   `errorMessage` are preserved as response data and never turn it into a failure by themselves
  *   (REJECT is a valid business outcome).
  * - Missing status -> ReisMalformedResponseError; unknown status -> ReisUnsupportedStatusError.
- * - ReisApplicationError is not raised here: its trigger awaits a confirmed REIS contract.
  */
 export function parseOnboardingResponse(
   json: unknown,

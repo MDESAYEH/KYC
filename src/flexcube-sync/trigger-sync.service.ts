@@ -19,7 +19,11 @@ import {
 } from '../kyc/kyc-submission.result';
 import { requireCif } from '../reis/cif-identity';
 import { ReisOnboardingStatus } from '../reis/reis-status';
-import { StagingFinalStatus, stagingWordFor } from '../flexcube/staging/flexcube-staging';
+import {
+  StagingFinalStatus,
+  StagingFinalWord,
+  stagingWordFor,
+} from '../flexcube/staging/flexcube-staging';
 
 export interface TriggerSyncSummary {
   found: number;
@@ -63,6 +67,23 @@ const RETRYABLE: ReadonlySet<KycRequestStatus> = new Set([
 type Outcome = 'sent' | 'retrying' | 'failed' | 'skipped';
 type Step = 'insert' | 'claim' | 'load' | 'pick' | 'submit' | 'complete';
 
+/** The outcome of one revision; `technical` counts towards MAX_TECHNICAL_FAILURES. */
+interface ItemResult {
+  outcome: Outcome;
+  technical: boolean;
+}
+
+const SKIPPED: ItemResult = { outcome: 'skipped', technical: false };
+
+/** How far one revision got: decides what a failure leaves behind. */
+interface Progress {
+  step: Step;
+  /** This pass holds the staging row (W). */
+  claimed: boolean;
+  /** The trigger is P (this pass picked it, or a retry). */
+  picked: boolean;
+}
+
 /** The KYC details carry a CUSTOMER_NO different from the trigger row's CIF. */
 export class CifSourcesDisagreeError extends Error {
   constructor() {
@@ -75,8 +96,10 @@ const isTechnical = (error: unknown) =>
   oracleErrorCode(error) !== undefined || error instanceof InvalidSqlBindsError;
 
 /** A code safe to store and log: an Oracle code or an error class name, never a message. */
-const errorCode = (error: unknown) =>
-  isTechnical(error) ? oraCode(error) : error instanceof Error ? error.name : 'Error';
+const errorCode = (error: unknown): string => {
+  if (isTechnical(error)) return oraCode(error);
+  return error instanceof Error ? error.name : 'Error';
+};
 
 /**
  * Sends every new or modified CIF from the Finexta trigger table to REIS and writes the result back:
@@ -156,139 +179,179 @@ export class TriggerSyncService {
   }
 
   /** Never throws: every failure leaves the staging row and the trigger in a defined state. */
-  private async processOne(
-    work: TriggerWork,
-    runId: string,
-  ): Promise<{ outcome: Outcome; technical: boolean }> {
+  private async processOne(work: TriggerWork, runId: string): Promise<ItemResult> {
     const key: StagingKey = { kycRefNo: work.kycRefNo, seqNo: work.seqNo };
-    if (!Number.isInteger(work.seqNo) || work.seqNo < 1) {
-      return this.refuse(work, runId, 'INVALID_CIF_MOD_NO');
+    const refusal = await this.refusalBeforeClaim(work, key);
+    if (refusal) return this.refuse(work, runId, refusal);
+
+    const progress: Progress = { step: 'insert', claimed: false, picked: work.picked };
+    try {
+      return await this.send(work, key, runId, progress);
+    } catch (error) {
+      return this.afterFailure(work, key, runId, progress, error);
     }
-    if (work.higherRows > 0) return this.refuse(work, runId, 'HIGHER_SEQ_NO_EXISTS');
+  }
+
+  /** Why the revision is refused before anything is claimed, or null. */
+  private async refusalBeforeClaim(work: TriggerWork, key: StagingKey): Promise<string | null> {
+    if (!Number.isInteger(work.seqNo) || work.seqNo < 1) return 'INVALID_CIF_MOD_NO';
+    if (work.higherRows > 0) return 'HIGHER_SEQ_NO_EXISTS';
     // Only a picked revision (retry pass) is refused here: a ready row's count may hold claims recoverStale handed back
     // before the trigger was picked (REIS never called). retryOrGiveUp still ends it after that attempt.
     if (work.picked && work.retryCount >= this.options.maxAttempts) {
       await this.staging.fail(key, { error: 'MAX_ATTEMPTS_REACHED' }).catch(() => false);
-      return this.refuse(work, runId, 'MAX_ATTEMPTS_REACHED');
+      return 'MAX_ATTEMPTS_REACHED';
+    }
+    return null;
+  }
+
+  /** Claims the staging row, reads the KYC, picks the trigger, sends the revision and records the result. */
+  private async send(
+    work: TriggerWork,
+    key: StagingKey,
+    runId: string,
+    progress: Progress,
+  ): Promise<ItemResult> {
+    if (work.stagingRows === 0 && !(await this.staging.insertNew(key, randomUUID()))) {
+      return SKIPPED; // another instance took it
+    }
+    progress.step = 'claim';
+    const got = work.recheck
+      ? await this.staging.reclaimFailed(key)
+      : await this.staging.claim(key);
+    if (!got) return this.notClaimed(work, key, runId);
+    progress.claimed = true;
+
+    progress.step = 'load';
+    const request = await this.loadRequest(work);
+    if (work.previousRequest !== undefined && (await this.unchanged(work, request))) {
+      // REIS refused exactly this request: wait until the data is corrected in FLEXCUBE.
+      await this.staging.unclaimFailed(key);
+      return SKIPPED;
     }
 
-    let step: Step = 'insert';
-    let claimed = false;
-    let picked = work.picked;
-    try {
-      if (work.stagingRows === 0 && !(await this.staging.insertNew(key, randomUUID()))) {
-        return { outcome: 'skipped', technical: false }; // another instance took it
+    if (!progress.picked) {
+      progress.step = 'pick';
+      if (!(await this.triggers.markPicked(work))) {
+        // FCUBS moved the trigger or the CIF changed: next pass decides
+        await this.giveBackClaim(work, key);
+        return SKIPPED;
       }
-      step = 'claim';
-      const got = work.recheck
-        ? await this.staging.reclaimFailed(key)
-        : await this.staging.claim(key);
-      if (!got) {
-        if (work.picked || work.recheck) return { outcome: 'skipped', technical: false };
-        if (await this.staging.alreadySent(key)) {
-          // U again for a revision REIS already answered: nothing is sent twice. The trigger goes back to P (done)
-          // and a PENDING answer stored before REIS_FINAL_STATUS was written gets PENDING now; a row that only says
-          // {"duplicate":...} gets REIS' answer back from the local case.
-          await this.staging.markPendingAnswer(key);
-          const answer = await this.workflow.storedAnswer(work.kycRefNo, work.seqNo);
-          if (answer) await this.staging.repairDuplicateResponse(key, answer);
-          await this.triggers.markPicked(work);
-          this.logger.warn({
-            event: 'flexcube.trigger.alreadySent',
-            runId,
-            kycRefNo: work.kycRefNo,
-            seqNo: work.seqNo,
-          });
-          return { outcome: 'skipped', technical: false };
-        }
-        if (await this.staging.stillOpen(key)) {
-          // Another claim won (the row is N again or W): the trigger stays U and a later pass claims the row. A worker
-          // that died before picking the trigger left it W; recoverStale hands it back as N after STALE_CLAIM_MINUTES.
-          this.logger.log({
-            event: 'flexcube.trigger.stillOpen',
-            runId,
-            kycRefNo: work.kycRefNo,
-            seqNo: work.seqNo,
-          });
-          return { outcome: 'skipped', technical: false };
-        }
-        // Failed (E), or left at W by another program (nothing recovers it): trigger E. A failed row that carries a
-        // recheck marker comes back through the recheck pass; anything else needs a person.
-        return this.refuse(work, runId, 'REVISION_ALREADY_STAGED');
-      }
-      claimed = true;
+      progress.picked = true;
+    }
 
-      step = 'load';
-      const raw = await this.details.load(work);
-      if (raw.CUSTOMER_NO != null && requireCif(raw.CUSTOMER_NO) !== work.customerNo) {
-        throw new CifSourcesDisagreeError();
-      }
-      const request = { ...raw, CUSTOMER_NO: work.customerNo };
+    progress.step = 'submit';
+    const result = await this.workflow.submit(request, { seqNo: work.seqNo });
+    progress.step = 'complete';
+    return { outcome: await this.record(work, key, result), technical: false };
+  }
 
-      if (work.previousRequest !== undefined && (await this.unchanged(work, request))) {
-        // REIS refused exactly this request: wait until the data is corrected in FLEXCUBE.
-        await this.staging.unclaimFailed(key);
-        return { outcome: 'skipped', technical: false };
-      }
-
-      if (!picked) {
-        step = 'pick';
-        if (!(await this.triggers.markPicked(work))) {
-          // FCUBS moved the trigger or the CIF changed: next pass decides
-          await (work.recheck ? this.staging.unclaimFailed(key) : this.staging.release(key));
-          return { outcome: 'skipped', technical: false };
-        }
-        picked = true;
-      }
-
-      step = 'submit';
-      const result = await this.workflow.submit(request, { seqNo: work.seqNo });
-      step = 'complete';
-      return { outcome: await this.record(work, key, result), technical: false };
-    } catch (error) {
-      const code = errorCode(error);
-      this.logger.error({
-        event: 'flexcube.trigger.failed',
+  /** The row could not be claimed: someone else holds it, or the revision is done or failed. */
+  private async notClaimed(work: TriggerWork, key: StagingKey, runId: string): Promise<ItemResult> {
+    if (work.picked || work.recheck) return SKIPPED;
+    if (await this.staging.alreadySent(key)) {
+      // U again for a revision REIS already answered: nothing is sent twice. The trigger goes back to P (done)
+      // and a PENDING answer stored before REIS_FINAL_STATUS was written gets PENDING now; a row that only says
+      // {"duplicate":...} gets REIS' answer back from the local case.
+      await this.staging.markPendingAnswer(key);
+      const answer = await this.workflow.storedAnswer(work.kycRefNo, work.seqNo);
+      if (answer) await this.staging.repairDuplicateResponse(key, answer);
+      await this.triggers.markPicked(work);
+      this.logger.warn({
+        event: 'flexcube.trigger.alreadySent',
         runId,
         kycRefNo: work.kycRefNo,
         seqNo: work.seqNo,
-        step,
-        error: code,
       });
-      if (step === 'submit') {
-        // REIS may or may not have been reached: another attempt later.
-        const outcome = await this.retryOrGiveUp(work, key, {
-          response: { error: code, delivery: 'UNCERTAIN' },
-        }).catch((): Outcome => 'failed');
-        return { outcome, technical: false };
-      }
-      if (step === 'complete') {
-        // REIS answered but the result could not be stored: the row stays W and is recovered as stale.
-        return { outcome: 'failed', technical: true };
-      }
-      if (isTechnical(error)) {
-        if (claimed) {
-          // Database problem before REIS: give the claim back. A picked trigger needs a counted attempt so
-          // that the retry pass finds the row again.
-          await (
-            picked
-              ? this.staging.scheduleRetry(key, { response: { error: code } })
-              : work.recheck
-                ? this.staging.unclaimFailed(key)
-                : this.staging.release(key)
-          ).catch(() => false);
-        }
-        return { outcome: 'failed', technical: true };
-      }
-      // The KYC itself cannot be sent (missing details, CIF mismatch): E, a corrected CIF comes back as U.
-      if (claimed) {
-        await this.staging
-          .fail(key, { error: code.slice(0, 60), stage: 'VALIDATION' })
-          .catch(() => false);
-      }
-      await this.markError(work);
-      return { outcome: 'failed', technical: false };
+      return SKIPPED;
     }
+    if (await this.staging.stillOpen(key)) {
+      // Another claim won (the row is N again or W): the trigger stays U and a later pass claims the row. A worker
+      // that died before picking the trigger left it W; recoverStale hands it back as N after STALE_CLAIM_MINUTES.
+      this.logger.log({
+        event: 'flexcube.trigger.stillOpen',
+        runId,
+        kycRefNo: work.kycRefNo,
+        seqNo: work.seqNo,
+      });
+      return SKIPPED;
+    }
+    // Failed (E), or left at W by another program (nothing recovers it): trigger E. A failed row that carries a
+    // recheck marker comes back through the recheck pass; anything else needs a person.
+    return this.refuse(work, runId, 'REVISION_ALREADY_STAGED');
+  }
+
+  /** The KYC as FLEXCUBE holds it now, carrying the trigger row's CIF (both sources must agree). */
+  private async loadRequest(work: TriggerWork): Promise<FlexcubeCustomerRequest> {
+    const raw = await this.details.load(work);
+    if (raw.CUSTOMER_NO != null && requireCif(raw.CUSTOMER_NO) !== work.customerNo) {
+      throw new CifSourcesDisagreeError();
+    }
+    return { ...raw, CUSTOMER_NO: work.customerNo };
+  }
+
+  /** A claim given back before REIS was called: E again for a recheck, N for a new revision (nothing counted). */
+  private giveBackClaim(work: TriggerWork, key: StagingKey): Promise<boolean> {
+    return work.recheck ? this.staging.unclaimFailed(key) : this.staging.release(key);
+  }
+
+  /** Leaves the row and the trigger in a defined state after a failure at `progress.step`. */
+  private async afterFailure(
+    work: TriggerWork,
+    key: StagingKey,
+    runId: string,
+    progress: Progress,
+    error: unknown,
+  ): Promise<ItemResult> {
+    const code = errorCode(error);
+    this.logger.error({
+      event: 'flexcube.trigger.failed',
+      runId,
+      kycRefNo: work.kycRefNo,
+      seqNo: work.seqNo,
+      step: progress.step,
+      error: code,
+    });
+    if (progress.step === 'submit') {
+      // REIS may or may not have been reached: another attempt later.
+      const outcome = await this.retryOrGiveUp(work, key, {
+        response: { error: code, delivery: 'UNCERTAIN' },
+      }).catch((): Outcome => 'failed');
+      return { outcome, technical: false };
+    }
+    if (progress.step === 'complete') {
+      // REIS answered but the result could not be stored: the row stays W and is recovered as stale.
+      return { outcome: 'failed', technical: true };
+    }
+    if (isTechnical(error)) {
+      if (progress.claimed) await this.releaseAfterTechnicalError(work, key, progress.picked, code);
+      return { outcome: 'failed', technical: true };
+    }
+    // The KYC itself cannot be sent (missing details, CIF mismatch): E, a corrected CIF comes back as U.
+    if (progress.claimed) {
+      await this.staging
+        .fail(key, { error: code.slice(0, 60), stage: 'VALIDATION' })
+        .catch(() => false);
+    }
+    await this.markError(work);
+    return { outcome: 'failed', technical: false };
+  }
+
+  /**
+   * Database problem before REIS: the claim is given back. A picked trigger needs a counted attempt so that the
+   * retry pass finds the row again. Best effort: a row this cannot move is recovered as stale.
+   */
+  private async releaseAfterTechnicalError(
+    work: TriggerWork,
+    key: StagingKey,
+    picked: boolean,
+    code: string,
+  ): Promise<void> {
+    await (
+      picked
+        ? this.staging.scheduleRetry(key, { response: { error: code } })
+        : this.giveBackClaim(work, key)
+    ).catch(() => false);
   }
 
   /** The request built from today's data is the one REIS already refused. */
@@ -360,7 +423,7 @@ export class TriggerSyncService {
   private async completeWithFinal(
     key: StagingKey,
     done: { status: StagingProcessStatus.SUCCESS; request?: object; response?: object },
-    finalStatus: string | undefined,
+    finalStatus: StagingFinalWord | undefined,
   ): Promise<void> {
     if (finalStatus === undefined) return this.staging.complete(key, done);
     try {
@@ -391,11 +454,7 @@ export class TriggerSyncService {
     return 'failed';
   }
 
-  private async refuse(
-    work: TriggerWork,
-    runId: string,
-    reason: string,
-  ): Promise<{ outcome: Outcome; technical: boolean }> {
+  private async refuse(work: TriggerWork, runId: string, reason: string): Promise<ItemResult> {
     this.logger.warn({
       event: 'flexcube.trigger.refused',
       runId,

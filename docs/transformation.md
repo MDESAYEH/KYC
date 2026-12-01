@@ -84,7 +84,7 @@ Required text is only checked for presence; values are never trimmed, case-folde
 
 ### Country fields
 - **REIS country-code requirement = CONFIRMED**: `nationality_customer`, `citizenship_customer`, `incorp_country`, `nationality` and `operation_country` are country codes (V1.2).
-- **Reuse of the FLEXCUBE `NATIONALITY` source mapping for all country fields = PROVISIONAL**: the documentation does not say FLEXCUBE uses one identical source list for all of them. The choice is isolated in `src/reis/country-mapping.ts` (`COUNTRY_MAPPING_TYPE`, `DEFAULT_COUNTRY_MAPPING_TYPES`, one entry per `CountryField`: NATIONALITY, CITIZENSHIP, INCORPORATION_COUNTRY, OPERATION_COUNTRY). To split later, point a field at its own mapping type (and add that type to `ReferenceMappingType`); the transformer is unchanged and no mapping data is duplicated. A test demonstrates a per-field split.
+- **Reuse of the FLEXCUBE `NATIONALITY` source mapping for all country fields = PROVISIONAL**: the documentation does not say FLEXCUBE uses one identical source list for all of them. The choice is isolated in `src/reis/country-mapping.ts` (`COUNTRY_MAPPING_TYPES`, one entry per `CountryField`: NATIONALITY, CITIZENSHIP, INCORPORATION_COUNTRY, OPERATION_COUNTRY). To split later, point a field at its own mapping type there (and add that type to `ReferenceMappingType`); the transformer is unchanged and no mapping data is duplicated.
 
 ## Failures (all thrown before any REIS call)
 `MissingRequiredFieldError`, `InvalidFieldValueError`, `SourceOfIncomeRuleNotConfiguredError` (all `TransformationError`, permanent/non-retryable) and `UnmappedReferenceValueError` (no active approved mapping, or an unapproved document code). Messages name fields/rules, not customer data.

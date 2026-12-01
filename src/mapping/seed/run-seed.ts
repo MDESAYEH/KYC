@@ -1,5 +1,5 @@
 import 'reflect-metadata';
-import { loadEnvFile } from '../../config/load-env-file';
+import { runCli } from '../../config/run-cli';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DataSource } from 'typeorm';
@@ -13,7 +13,6 @@ import { seedReferenceMappings } from './agreed-reference-mappings';
  * (idempotent). Codes switched off by an administrator stay off unless --reactivate is given.
  */
 async function main(): Promise<void> {
-  loadEnvFile();
   const config = loadConfiguration();
   const file = config.database.sqlitePath;
   if (file && file !== ':memory:') mkdirSync(dirname(file), { recursive: true });
@@ -34,7 +33,4 @@ async function main(): Promise<void> {
   }
 }
 
-main().catch((err: unknown) => {
-  console.error(err instanceof Error ? err.message : err);
-  process.exit(1);
-});
+runCli(main);

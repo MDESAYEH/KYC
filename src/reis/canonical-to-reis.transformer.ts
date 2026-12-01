@@ -1,4 +1,4 @@
-import { Inject, Injectable, Optional } from '@nestjs/common';
+import { Inject, Injectable } from '@nestjs/common';
 import {
   CanonicalCorporateCustomer,
   CanonicalCorporateRelation,
@@ -32,14 +32,10 @@ import {
   ReisRelationEntry,
   ReisRelationshipId,
 } from './dto';
-import {
-  COUNTRY_MAPPING_TYPES,
-  CountryField,
-  CountryMappingTypes,
-  DEFAULT_COUNTRY_MAPPING_TYPES,
-} from './country-mapping';
+import { COUNTRY_MAPPING_TYPES, CountryField } from './country-mapping';
 import { findInvalidReisDates } from './reis-date';
 import { REIS_CONFIG, ReisConfig } from './reis.config';
+import { REIS_FORM } from './reis.constants';
 import { ICanonicalToReisTransformer } from './reis.interfaces';
 
 /** Only agreed ID document type (Appendix "ID Document Type"); default when no type is mapped. */
@@ -68,14 +64,11 @@ export class CanonicalToReisTransformer implements ICanonicalToReisTransformer {
     @Inject(REFERENCE_MAPPING_SERVICE) private readonly refs: IReferenceMappingService,
     @Inject(SOURCE_OF_INCOME_STRATEGY) private readonly income: ISourceOfIncomeStrategy,
     @Inject(REIS_CONFIG) private readonly config: ReisConfig,
-    @Optional()
-    @Inject(COUNTRY_MAPPING_TYPES)
-    private readonly countryTypes: CountryMappingTypes = DEFAULT_COUNTRY_MAPPING_TYPES,
   ) {}
 
   /** Country-valued fields: mapping type chosen per field (PROVISIONAL: all NATIONALITY). */
   private country(field: CountryField, value: string): Promise<string> {
-    return this.refs.resolve(this.countryTypes[field], value);
+    return this.refs.resolve(COUNTRY_MAPPING_TYPES[field], value);
   }
 
   async transform(
@@ -90,7 +83,7 @@ export class CanonicalToReisTransformer implements ICanonicalToReisTransformer {
       return {
         systemName: this.config.systemName,
         systemId,
-        formId: 1,
+        formId: REIS_FORM.INDIVIDUAL.formId,
         items: await this.individualItems(customer),
         relations: relationEntries,
       };
@@ -99,7 +92,7 @@ export class CanonicalToReisTransformer implements ICanonicalToReisTransformer {
       return {
         systemName: this.config.systemName,
         systemId,
-        formId: 2,
+        formId: REIS_FORM.CORPORATE.formId,
         items: await this.corporateItems(customer),
         relations: relationEntries,
       };
@@ -114,7 +107,7 @@ export class CanonicalToReisTransformer implements ICanonicalToReisTransformer {
     const citizenship = await this.country('CITIZENSHIP', c.citizenship);
 
     const items: ReisIndividualItems = {
-      entity_type: 'PP',
+      entity_type: REIS_FORM.INDIVIDUAL.entityType,
       first_name: this.latinName(c.firstName, 'FIRST_NAME'),
       last_name: this.latinName(c.lastName, 'LAST_NAME'),
       cus_birth_date: c.birthDate,
@@ -166,7 +159,7 @@ export class CanonicalToReisTransformer implements ICanonicalToReisTransformer {
     }
 
     const items: ReisCorporateItems = {
-      entity_type: 'PM',
+      entity_type: REIS_FORM.CORPORATE.entityType,
       business_name: this.latinName(c.businessName, 'CRP_BUSINESS_NAME'),
       // Trimmed: FLEXCUBE stores user input as typed (e.g. "Test001 "); REIS matches the user exactly.
       account_manager_login: requireText(c.accountManagerLogin, 'ACCOUNT_MANAGER_LOGIN').trim(),
@@ -251,7 +244,7 @@ export class CanonicalToReisTransformer implements ICanonicalToReisTransformer {
     const issueDate = requireText(r.issueDate, 'relation.issue_date');
     const validUntil = requireText(r.validUntil, 'relation.valid_until');
     const items: ReisIndividualRelationEntry['items'] = {
-      entity_type: 'PP',
+      entity_type: REIS_FORM.INDIVIDUAL_RELATION.entityType,
       first_name: this.latinName(r.firstName, 'relation.first_name'),
       last_name: this.latinName(r.lastName, 'relation.last_name'),
       cus_birth_date: r.birthDate,
@@ -269,7 +262,7 @@ export class CanonicalToReisTransformer implements ICanonicalToReisTransformer {
     if (r.issuePlace !== undefined) items.issue_place = r.issuePlace;
     this.assertDates(items);
     return {
-      formId: 3,
+      formId: REIS_FORM.INDIVIDUAL_RELATION.formId,
       items,
       relationshipId,
       systemName: this.config.systemName,
@@ -283,13 +276,13 @@ export class CanonicalToReisTransformer implements ICanonicalToReisTransformer {
   ): Promise<ReisCorporateRelationEntry> {
     const relationshipId = this.relationshipId(r.relationshipId, CORPORATE_RELATION_IDS);
     const items: ReisCorporateRelationEntry['items'] = {
-      entity_type: 'PM',
+      entity_type: REIS_FORM.CORPORATE_RELATION.entityType,
       business_name: this.latinName(r.businessName, 'relation.business_name'),
       nationality: await this.country('NATIONALITY', r.nationality),
     };
     if (r.tradeNo !== undefined) items.trade_no = r.tradeNo;
     return {
-      formId: 4,
+      formId: REIS_FORM.CORPORATE_RELATION.formId,
       items,
       relationshipId,
       systemName: this.config.systemName,

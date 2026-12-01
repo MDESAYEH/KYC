@@ -1,5 +1,5 @@
 import 'reflect-metadata';
-import { loadEnvFile } from '../config/load-env-file';
+import { runCli } from '../config/run-cli';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DataSource } from 'typeorm';
@@ -11,7 +11,6 @@ import { buildDataSourceOptions } from './database.config';
  * Reads DB settings from the environment; never synchronizes the schema.
  */
 async function main(): Promise<void> {
-  loadEnvFile();
   const config = loadConfiguration();
   const options = buildDataSourceOptions(config.database, config.nodeEnv);
   const file = config.database.sqlitePath;
@@ -34,7 +33,4 @@ async function main(): Promise<void> {
   }
 }
 
-main().catch((err: unknown) => {
-  console.error(err instanceof Error ? err.message : err);
-  process.exit(1);
-});
+runCli(main);

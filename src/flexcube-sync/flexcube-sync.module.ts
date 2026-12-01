@@ -10,8 +10,16 @@ import {
 import { FlexcubeModule } from '../flexcube/flexcube.module';
 import { CustomerTriggerSource } from '../flexcube/source/customer-trigger.source';
 import { FlexcubeKycSource, normalizeSyncStartDate } from '../flexcube/source/flexcube-kyc-source';
-import { FLEXCUBE_SQL_EXECUTOR, IFlexcubeSqlExecutor } from '../flexcube/staging/flexcube-staging';
-import { StagingSubmissionRepository } from '../flexcube/staging/staging-submission.repository';
+import {
+  assertSafeColumnName,
+  assertSafeTableName,
+  FLEXCUBE_SQL_EXECUTOR,
+  IFlexcubeSqlExecutor,
+} from '../flexcube/staging/flexcube-staging';
+import {
+  assertSafeStatusCode,
+  StagingSubmissionRepository,
+} from '../flexcube/staging/staging-submission.repository';
 import { KycWorkflow } from '../kyc/kyc.workflow';
 import { IKycCaseRepository, KYC_CASE_REPOSITORY } from '../persistence/persistence.interfaces';
 import { PersistenceModule } from '../persistence/persistence.module';
@@ -34,6 +42,36 @@ export class FlexcubeSyncConfigError extends Error {
 
 const CIF_PATTERN = /^[0-9A-Z]{1,36}$/;
 
+/**
+ * Every problem of the poller settings at once, naming environment variables only, never values. The identifier
+ * rules are the ones the trigger source, the staging repository and the key-person query enforce themselves.
+ */
+export function triggerSyncConfigProblems(flexcube: AppConfig['flexcube']): string[] {
+  const problems: string[] = [];
+  const check = (assert: () => unknown) => {
+    try {
+      assert();
+    } catch (error) {
+      problems.push(error instanceof Error ? error.message : String(error));
+    }
+  };
+  if (
+    flexcube.syncStartDate !== undefined &&
+    normalizeSyncStartDate(flexcube.syncStartDate) === undefined
+  ) {
+    problems.push(
+      'FLEXCUBE_SYNC_START_DATE must be an ISO date or timestamp (or empty for no cut-off)',
+    );
+  }
+  if (flexcube.syncCifAllowlist.some((cif) => !CIF_PATTERN.test(cif))) {
+    problems.push('FLEXCUBE_SYNC_CIF_ALLOWLIST must list CIFs (comma separated)');
+  }
+  check(() => assertSafeTableName(flexcube.stagingTable));
+  check(() => assertSafeStatusCode(flexcube.stagingStatusInProgress));
+  check(() => assertSafeColumnName(flexcube.keypersonTypeColumn));
+  return problems;
+}
+
 export interface TriggerSyncDeps {
   mapper: IFlexcubeToCanonicalMapper;
   transformer: ICanonicalToReisTransformer;
@@ -44,7 +82,7 @@ export interface TriggerSyncDeps {
 
 /**
  * The trigger-table poller, or null when FLEXCUBE_POLL_ENABLED is not true. Startup fails on a missing FLEXCUBE
- * database, an invalid cut-off date or an invalid CIF allow-list.
+ * database or on any invalid poller setting (all of them listed: triggerSyncConfigProblems).
  */
 export function createTriggerSync(
   executor: IFlexcubeSqlExecutor | null,
@@ -57,19 +95,8 @@ export function createTriggerSync(
       'FLEXCUBE_POLL_ENABLED=true requires the FLEXCUBE database (FLEXCUBE_DB_*)',
     );
   }
-  if (
-    flexcube.syncStartDate !== undefined &&
-    normalizeSyncStartDate(flexcube.syncStartDate) === undefined
-  ) {
-    throw new FlexcubeSyncConfigError(
-      'FLEXCUBE_SYNC_START_DATE must be an ISO date or timestamp (or empty for no cut-off)',
-    );
-  }
-  if (flexcube.syncCifAllowlist.some((cif) => !CIF_PATTERN.test(cif))) {
-    throw new FlexcubeSyncConfigError(
-      'FLEXCUBE_SYNC_CIF_ALLOWLIST must list CIFs (comma separated)',
-    );
-  }
+  const problems = triggerSyncConfigProblems(flexcube);
+  if (problems.length > 0) throw new FlexcubeSyncConfigError(problems.join('; '));
   return new TriggerSyncService(
     new CustomerTriggerSource(executor, flexcube.stagingTable, flexcube.syncStartDate),
     new FlexcubeKycSource(executor, flexcube.keypersonTypeColumn),

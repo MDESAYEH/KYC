@@ -1,5 +1,3 @@
-import { Transform } from 'class-transformer';
-
 const PLAIN_DECIMAL = /^[+-]?(\d+(\.\d+)?|\.\d+)$/;
 const THOUSANDS_DECIMAL = /^[+-]?(\d{1,3}(,\d{3})+)(\.\d+)?$/;
 
@@ -16,12 +14,4 @@ export function parseStrictNumber(value: unknown): number | undefined {
   if (!PLAIN_DECIMAL.test(trimmed) && !THOUSANDS_DECIMAL.test(trimmed)) return undefined;
   const n = Number(trimmed.replaceAll(',', ''));
   return Number.isFinite(n) ? n : undefined;
-}
-
-/**
- * class-transformer decorator: converts valid numeric input to a number and leaves any other
- * value untouched, so a following @IsNumber() rejects it instead of it becoming 0.
- */
-export function StrictNumber(): PropertyDecorator {
-  return Transform(({ value }: { value: unknown }) => parseStrictNumber(value) ?? value);
 }

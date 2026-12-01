@@ -7,8 +7,7 @@ import { ReisOnboardingStatus } from '../reis-status';
  * ids are kept as received (string or number). Undocumented fields are dropped, not modelled.
  *
  * A recognized status is always returned as this type, also when `errorMessage` is present
- * (e.g. REJECT with a reason): it is response data, not a failure. ReisApplicationError is
- * reserved for a future REIS contract and is not raised (see parseOnboardingResponse).
+ * (e.g. REJECT with a reason): it is response data, not a failure (see parseOnboardingResponse).
  */
 export interface ReisOnboardingResponse {
   status: ReisOnboardingStatus;
