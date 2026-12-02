@@ -21,8 +21,8 @@ says the PENDING / timeout account restriction (no account until a confirmed CLE
 2. The API sends the latest KYC data as a new submission (highest `SEQ_NO + 1`), sets the trigger back to `P` and
    writes `REIS_FINAL_STATUS` on the new row. A BLOCKED customer is revalued too. Account opening: only when the row
    with the highest `SEQ_NO` is `CLEAN`.
-3. Columns added by FCUBS (`DATE`, nullable): `KYC_CREATION_TIME` (FCUBS, original creation from `STTM_KYC_MASTER`) and
-   `SCAN_TIME` (the API, database time of each send).
+3. Columns added by FCUBS (`DATE`, nullable): `KYC_CREATION_TIME` and `SCAN_TIME` (database time of each send). Bank
+   decision 02/12/2026: the API also fills an empty `KYC_CREATION_TIME` from `STTM_KYC_MASTER.MAKER_DT_STAMP`.
 
 Code (`src/flexcube/source/customer-trigger.source.ts`): `findReady` (U) returns the KYC's highest staged `SEQ_NO`, else
 the CIF `MOD_NO` (first submission): `U` never starts a second submission. `findRevaluations` (R) returns highest + 1

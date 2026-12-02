@@ -22,8 +22,9 @@
 - **Trigger table** (Finexta, 19/11 and 01/12): FCUBS sets `U` (new CIF: first submission, `SEQ_NO = MOD_NO`) or `R`
   (authorized change of a field sent to REIS: new submission, highest `SEQ_NO + 1`); the API sets `P` / `E`. FCUBS never
   writes the staging table. `U` on a KYC already submitted sends nothing.
-- **Timestamps in `STTM_CUSTOMER_CUSTOM`** (added by Finexta 01/12, `DATE`, nullable): `KYC_CREATION_TIME` (FCUBS, from
-  `STTM_KYC_MASTER`), `SCAN_TIME` (the API, SYSDATE before each send; `FLEXCUBE_SCAN_TIME_ENABLED=true`).
+- **Timestamps in `STTM_CUSTOMER_CUSTOM`** (added by Finexta 01/12, `DATE`, nullable), both written by the API before
+  each send when `FLEXCUBE_SCAN_TIME_ENABLED=true`: `SCAN_TIME` (SYSDATE) and, when still empty, `KYC_CREATION_TIME`
+  (`STTM_KYC_MASTER.MAKER_DT_STAMP`, bank decision 02/12).
 - **Account manager**: LOV from a table kept by the bank (01/12); first record `Test001` / `samer.elazabi@aiib.ly`.
 - **OBDX**: an API that authorizes OBDX accounts only was requested from Finexta (01/12); waiting for its specification.
 - **Account authorization**: FCUBS reads the highest SEQ_NO of the KYC; only `REIS_FINAL_STATUS = CLEAN` allows it.

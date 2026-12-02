@@ -616,14 +616,17 @@ describe('CustomerTriggerSource SQL and rows', () => {
     assert.equal(await source.markError(w), false);
   });
 
-  it('markScanTime: SCAN_TIME = SYSDATE on the trigger row', async () => {
+  it('markScanTime: SCAN_TIME = SYSDATE; an empty KYC_CREATION_TIME from STTM_KYC_MASTER.MAKER_DT_STAMP', async () => {
     const source = new CustomerTriggerSource(db, TABLE);
     const w = work({ seqNo: 3 });
     assert.equal(await source.markScanTime(w), true);
     assert.deepEqual(db.last.binds, { customerNo: w.customerNo, kycRefNo: w.kycRefNo });
     assert.equal(
       flat(db.last.sql),
-      'UPDATE STTM_CUSTOMER_CUSTOM t SET SCAN_TIME = SYSDATE WHERE t.CUSTOMER_NO = :customerNo AND t.KYC_REF_NO = :kycRefNo',
+      'UPDATE STTM_CUSTOMER_CUSTOM t SET SCAN_TIME = SYSDATE, ' +
+        'KYC_CREATION_TIME = NVL(t.KYC_CREATION_TIME, (SELECT MIN(m.MAKER_DT_STAMP) FROM STTM_KYC_MASTER m ' +
+        'WHERE m.KYC_REF_NO = t.KYC_REF_NO)) ' +
+        'WHERE t.CUSTOMER_NO = :customerNo AND t.KYC_REF_NO = :kycRefNo',
     );
   });
 });

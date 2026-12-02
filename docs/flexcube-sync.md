@@ -64,7 +64,7 @@ Three database failures in a row end the pass; the next pass starts again.
 
 See [.env.example](../.env.example): `FLEXCUBE_POLL_ENABLED`, `FLEXCUBE_POLL_INTERVAL_MS` (default 10000, min 1000),
 `FLEXCUBE_POLL_BATCH_SIZE`, `FLEXCUBE_SYNC_START_DATE` (optional cut-off), `FLEXCUBE_SYNC_MAX_ATTEMPTS` (default 5),
-`FLEXCUBE_SYNC_RETRY_DELAY_MS` (default 60000), `FLEXCUBE_SYNC_RECHECK_DELAY_MS` (default 300000), `FLEXCUBE_SYNC_CIF_ALLOWLIST` (empty = all), `FLEXCUBE_SCAN_TIME_ENABLED` (true = `STTM_CUSTOMER_CUSTOM.SCAN_TIME` set to SYSDATE just before each send; a failed write is logged as `flexcube.trigger.scanTimeFailed` and the send goes on),
+`FLEXCUBE_SYNC_RETRY_DELAY_MS` (default 60000), `FLEXCUBE_SYNC_RECHECK_DELAY_MS` (default 300000), `FLEXCUBE_SYNC_CIF_ALLOWLIST` (empty = all), `FLEXCUBE_SCAN_TIME_ENABLED` (true = `STTM_CUSTOMER_CUSTOM.SCAN_TIME` set to SYSDATE just before each send, and an empty `KYC_CREATION_TIME` set to `STTM_KYC_MASTER.MAKER_DT_STAMP`; a failed write is logged as `flexcube.trigger.scanTimeFailed` and the send goes on),
 `FLEXCUBE_STAGING_STATUS_IN_PROGRESS` (default `W`), `FLEXCUBE_KEYPERSON_TYPE_COLUMN` (default `KYC_KEYPERSON_TYPE`).
 The database user needs SELECT on the STTM tables, INSERT / UPDATE on the staging table and UPDATE on
 `STTM_CUSTOMER_CUSTOM` (no DELETE).

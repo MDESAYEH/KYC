@@ -10,7 +10,8 @@ import { normalizeSyncStartDate } from './flexcube-kyc-source';
 
 /**
  * Trigger table agreed with Finexta (Abhilash, 18-19/11/2026 and 01/12/2026): STTM_CUSTOMER_CUSTOM (CUSTOMER_NO,
- * KYC_REF_NO, READY_TO_SCAN, KYC_CREATION_TIME, SCAN_TIME).
+ * KYC_REF_NO, READY_TO_SCAN, KYC_CREATION_TIME, SCAN_TIME). The API writes READY_TO_SCAN (P / E), SCAN_TIME and an
+ * empty KYC_CREATION_TIME (from STTM_KYC_MASTER.MAKER_DT_STAMP).
  *  - U: FCUBS, after a CIF is created or modified and authorized. Sends the KYC once: the first submission. A KYC
  *    already submitted is not sent again on U (a CIF change such as the mobile number is not sent to REIS).
  *  - R: FCUBS, after an authorized change of a field sent to REIS (revaluation). Always a new submission.
@@ -179,9 +180,16 @@ export const markErrorSql = `UPDATE ${customerTriggerTable} t
   WHERE t.CUSTOMER_NO = :customerNo AND t.KYC_REF_NO = :kycRefNo
     AND t.READY_TO_SCAN IN (:readyStatus, :pickedStatus)`;
 
-/** Time of the latest send to REIS (column added by FCUBS on 01/12/2026, database clock). */
+/**
+ * Time of the latest send to REIS (database clock), and KYC_CREATION_TIME from STTM_KYC_MASTER.MAKER_DT_STAMP when
+ * it is still empty (bank decision 02/12/2026: the value of the first send is kept). Columns added by FCUBS on
+ * 01/12/2026.
+ */
 export const markScanTimeSql = `UPDATE ${customerTriggerTable} t
-    SET SCAN_TIME = SYSDATE
+    SET SCAN_TIME = SYSDATE,
+        KYC_CREATION_TIME = NVL(t.KYC_CREATION_TIME,
+                                (SELECT MIN(m.MAKER_DT_STAMP) FROM STTM_KYC_MASTER m
+                                  WHERE m.KYC_REF_NO = t.KYC_REF_NO))
   WHERE t.CUSTOMER_NO = :customerNo AND t.KYC_REF_NO = :kycRefNo`;
 
 const toWork = (r: SqlRow, picked: boolean, recheck = false): TriggerWork => ({
@@ -334,7 +342,10 @@ export class CustomerTriggerSource {
     return rowsAffected === 1;
   }
 
-  /** SCAN_TIME = now, just before the request goes to REIS (every send: first, revaluation, recheck, retry). */
+  /**
+   * SCAN_TIME = now, just before the request goes to REIS (every send: first, revaluation, recheck, retry); an empty
+   * KYC_CREATION_TIME gets STTM_KYC_MASTER.MAKER_DT_STAMP.
+   */
   async markScanTime(work: TriggerWork): Promise<boolean> {
     const { rowsAffected } = await this.db.execute(markScanTimeSql, {
       customerNo: work.customerNo,
