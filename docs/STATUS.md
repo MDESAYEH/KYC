@@ -1,4 +1,4 @@
-# Status — 02/12/2026
+# Status — 06/12/2026
 
 ## Done on UAT1
 
@@ -6,7 +6,7 @@
   (= `STTM_CUSTOMER.MOD_NO`), REIS customer id 247. Staging row `S` / `CLEAN`, trigger `P`.
 - Connectivity: 10.250.100.28 -> 10.250.40.1:443 open; REIS UAT certificate renewed; bank CA in
   `/etc/kyc/aiib-ca.pem` (`NODE_EXTRA_CA_CERTS`).
-- Webhook `POST /customerStatus` on port 3000 with a bearer token, tested from the server itself. **Not yet from REIS.**
+- Webhook `POST /customerStatus` on port 3000 with a bearer token, called by REIS UAT (20/11: PENDING -> BLOCKED).
 
 ## In the code (20/11/2026)
 
@@ -34,12 +34,12 @@
 
 ## Still to do
 
+Go-live checklist: [production-readiness.md](production-readiness.md). Daily checks: [operations.md](operations.md).
+
 1. Finexta: the `R` customization (work in progress on 01/12). Until then a KYC change can be revalued by setting
-   `READY_TO_SCAN = 'R'` on its CIF.
-2. Before enabling all CIFs: 4 old `U` rows in `STTM_CUSTOMER_CUSTOM` (Finexta test customers with bad account-manager
-   data) would be sent; set them aside with Finexta or use `FLEXCUBE_SYNC_CIF_ALLOWLIST`.
-3. Account manager data in FLEXCUBE (`STTM_KYC_RETAIL_CUSTOM`): many empty, swapped or untrimmed values.
-4. KYC001 (PENDING, CIF `00005863`): the compliance decision in REIS, then the callback end to end.
-5. Production: separate server, HTTPS for the webhook, new tokens.
-6. After deploying the state-machine fixes of 01/12/2026: check UAT1 once for data they do not repair
-   ([state-machine-fixes-2026-12.md](state-machine-fixes-2026-12.md)).
+   `READY_TO_SCAN = 'R'` on its CIF (tested 02/12 on CIF `00005822`: SEQ 2 sent, `PENDING`).
+2. Compliance decisions in REIS for KYC001 (CIF `00005863`) and CIF `00005822` (SEQ 2): the callback end to end after
+   the 02/12 changes.
+3. Test document V1.1 (Vneuron): KYC002-KYC009.
+4. Account manager list (compliance) in REIS and in the FLEXCUBE LOV table.
+5. Production environment: see the checklist.

@@ -9,10 +9,11 @@ REIS ---- POST /customerStatus ---->  Bank Integration API
                                         v  1. webhook security strategy      (IWebhookSecurityStrategy)
                                         v  2. validate callback               (status CUSTOMER | BLOCKED only)
                                         v  3. audit row written               (webhook_event, no payload)
-                                        v  4. correlate: callback.systemId -> kyc_case.reis_system_id (= KYC_REF_NO)
+                                        v  4. correlate: callback.systemId -> kyc_case.reis_system_id (= CIF);
+                                        v     no systemId (REIS UAT): customerId / businessKey -> kyc_case.reis_customer_id
                                         v  5. idempotent final status         (APPLIED | DUPLICATE | CONFLICT | ...)
                                         v  6. persist CUSTOMER / BLOCKED      (case FINALIZED)
-                                        v  7. FLEXCUBE status update adapter  (IFlexcubeStatusUpdater, mock for now)
+                                        v  7. REIS_FINAL_STATUS on the staging row of the case's SEQ_NO (CLEAN / BLOCKED)
                                         v  8. record flexcube_update_status   (APPLIED | FAILED), audit result
    <---- HTTP 200 on successful processing ----
 ```
@@ -24,7 +25,14 @@ REIS ---- POST /customerStatus ---->  Bank Integration API
 - Payload sample: `{"status":"BLOCKED","systemId":"2378287","customerId":217489,"systemName":"Flexcube","ServiceType":"CUSTOMER_STATUS"}`.
 - Status field spelling: V1.5 names it `Status` in the attribute table, the sample uses `status`. Both are accepted; `Status` is used only when `status` is absent, and both present with different values is rejected as malformed.
 - Final statuses are only `CUSTOMER` and `BLOCKED` (never CLEAN / PENDING / REJECT).
-- Correlation: callback `systemId` = our KYC_REF_NO (= `kyc_case.reis_system_id`).
+- Correlation: callback `systemId` = the FLEXCUBE CIF (= `kyc_case.reis_system_id`). REIS UAT sends no `systemId`
+  (20/11/2026: `{_hash, status, customerId, systemName, ServiceType, businessKey}`): the case is then found by the REIS
+  customer id stored from the onboarding answer (exactly one match). The callback applies to the one revision waiting
+  for a decision ([callback-revision-binding.md](callback-revision-binding.md), 02/12/2026).
+- Inbound authentication: `Authorization: Bearer <WEBHOOK_BEARER_TOKEN>` (REIS needs the word `Bearer ` typed in its API
+  key field).
+- FLEXCUBE update: `REIS_FINAL_STATUS` of `STTM_KYC_REIS_PAYLOAD_CUSTOM` at the case's KYC_REF_NO + SEQ_NO
+  (`CUSTOMER` -> `CLEAN`, `BLOCKED` -> `BLOCKED`).
 - HTTP 200 after valid processing, including a safe identical duplicate.
 - The handler must be idempotent.
 
@@ -34,9 +42,8 @@ REIS ---- POST /customerStatus ---->  Bank Integration API
 - 200 for `UPDATE_FAILED` is **PROVISIONAL BANK-SIDE BEHAVIOUR, not a REIS contract.** Reason: the REIS decision has already been durably accepted and stored, and REIS' callback retry / error-code behaviour is still TBD, so we must not depend on undocumented REIS retries. The failed FLEXCUBE update stays visible (`flexcube_update_status = FAILED` on the case) for a manual correction.
 
 **TBD**
-- Inbound authentication (see below): mTLS, API key, OAuth, IP allowlist or an API gateway are all possibilities; none is confirmed.
+- Production: HTTPS in front of the webhook (UAT1 uses plain HTTP on port 3000) and a new token.
 - REIS callback retry policy, timeout policy, and the exact non-200 retry-trigger codes.
-- The real FLEXCUBE update mechanism (the FLEXCUBE team will confirm it). Nothing here touches FLEXCUBE tables, stored procedures or APIs.
 - Production database transaction/concurrency implementation (see below).
 
 ## Processing outcomes
