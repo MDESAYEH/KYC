@@ -11,7 +11,7 @@ export interface ReisConfig {
   readonly userName: string;
   readonly password: string;
   readonly timeoutMs: number;
-  /** REIS systemName for every request (confirmed value "Flexcube"; configurable). */
+  /** REIS systemName for every request ("FLEXCUBE" since 08/12/2026; configurable). */
   readonly systemName: string;
 }
 

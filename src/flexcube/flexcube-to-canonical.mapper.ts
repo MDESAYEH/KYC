@@ -23,11 +23,7 @@ import {
 } from './flexcube-date-normalizer';
 import { FLEXCUBE_RESIDENT_PARSER, IFlexcubeResidentParser } from './flexcube-resident-parser';
 import { IFlexcubeToCanonicalMapper } from './flexcube.interfaces';
-import {
-  companyKycRefNoDashKycId,
-  KEYPERSON_TYPES,
-  RELATIONSHIP_CODE_TO_REIS_ID,
-} from './related-party';
+import { KEYPERSON_TYPES, RELATIONSHIP_CODE_TO_REIS_ID } from './related-party';
 
 /**
  * FLEXCUBE inbound DTO -> CanonicalKycCustomer. Pure and synchronous: no REIS code translation
@@ -142,13 +138,23 @@ export class FlexcubeToCanonicalMapper implements IFlexcubeToCanonicalMapper {
     return parties.map((p, n) => {
       const at = (field: string) => `RELATED_PARTIES[${n}].${field}`;
       const kycId = requireText(p.KYC_ID, at('KYC_ID')).trim();
-      const systemId = companyKycRefNoDashKycId(companyKycRefNo, kycId);
-      if (systemId === companyKycRefNo) {
+      if (kycId === companyKycRefNo.trim()) {
         throw new InvalidFieldValueError(
           at('KYC_ID'),
-          'related party systemId equals the customer',
+          "is the company's own KYC (enter the key person's KYC reference)",
         );
       }
+      // The related party's REIS systemId is its own CIF (bank decision 08/12/2026).
+      const cifCount = Number(p.PARTY_CIF_COUNT ?? 0);
+      if (cifCount === 0) {
+        throw new MissingRequiredFieldError(
+          at('CIF of KYC_ID (create the key person as a customer first)'),
+        );
+      }
+      if (cifCount > 1) {
+        throw new InvalidFieldValueError(at('KYC_ID'), 'is linked to more than one CIF');
+      }
+      const systemId = requireText(p.PARTY_CIF, at('CIF of KYC_ID')).trim();
       if (seen.has(systemId)) {
         throw new InvalidFieldValueError(at('KYC_ID'), 'duplicate within the same company');
       }

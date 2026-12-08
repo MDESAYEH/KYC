@@ -180,6 +180,8 @@ export class FlexcubeKycSource {
           PLACE_OF_BIRTH: text(k.PLACE_OF_BIRTH),
           TIN: text(k.TIN),
           HAS_CUSTOM_ROW: k.CUSTOM_KYC_REF_NO !== null && k.CUSTOM_KYC_REF_NO !== undefined,
+          PARTY_CIF: text(k.PARTY_CIF),
+          PARTY_CIF_COUNT: Number(k.PARTY_CIF_COUNT ?? 0),
           FIRST_NAME: text(k.FIRST_NAME),
           LAST_NAME: text(k.LAST_NAME),
           PASSPORT_NUMBER: text(k.PASSPORT_NUMBER),

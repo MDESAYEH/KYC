@@ -19,7 +19,7 @@ Status labels used below: **CONFIRMED** (stated by the Bank/FLEXCUBE/REIS docume
 |---|---|
 | Top level: `systemName`, `systemId`, `formId`, `items`, `relations` | CONFIRMED (Individual, working Postman) |
 | Inside `items`: `entity_type` and all business fields (not flat on the top level) | CONFIRMED (Individual) |
-| `systemName` = configured value (`REIS_SYSTEM_NAME`, default `Flexcube`) | CONFIRMED value, configurable |
+| `systemName` = configured value (`REIS_SYSTEM_NAME`, default `FLEXCUBE`, upper case since 08/12/2026) | CONFIRMED value, configurable |
 | `systemId` = FLEXCUBE `KYC_REF_NO` | CONFIRMED |
 | Individual: `formId` 1, `items.entity_type` `PP` | CONFIRMED |
 | Corporate: `formId` 2, `items.entity_type` `PM`, same envelope, fields inside `items` | Field definitions CONFIRMED (V1.2). Wire serialization DERIVED from V1.2 + the Individual example: **UAT verification pending** with a real Corporate request |
@@ -30,7 +30,7 @@ Status labels used below: **CONFIRMED** (stated by the Bank/FLEXCUBE/REIS docume
 | Names are Latin-only: `first_name`, `last_name` (customer and individual relations) and `business_name` (corporate customer and relations) accept only A-Z, a-z, space, dot, hyphen, apostrophe after trimming (REIS sanctions screening matches the same script only); the error names the field, never the value | Bank decision |
 | Relations are part of the main request, never separate calls | CONFIRMED |
 | `relationshipId` per form (V1.4 / V1.5): **formId 3 (Individual Relation) accepts 1-8** (AUTHORIZED, BENEFICIAR, CEO, CFO, COOWNER, MANAGER, OWNER, SHAREHOLDE); **formId 4 (Organization Relation) accepts only 2, 5, 7, 8** (BENEFICIAR, COOWNER, OWNER, SHAREHOLDE) | CONFIRMED (REIS V1.4 / V1.5) |
-| FLEXCUBE source of corporate relations | `STTM_KYC_CORP_KEYPERSONS` + `_CUSTOM`, read by `FlexcubeKycSource` (see `docs/flexcube-sync.md`); the related-party systemId is `<company KYC_REF_NO>-<KYC_ID>` | PROVISIONAL (UAT1 verification pending) |
+| FLEXCUBE source of corporate relations | `STTM_KYC_CORP_KEYPERSONS` + `_CUSTOM`, read by `FlexcubeKycSource` (see `docs/flexcube-sync.md`); the related-party systemId is the key person's own CIF (CIF of its `KYC_ID` in `STTM_CUSTOMER_CUSTOM`) | Bank decision 08/12/2026 |
 
 ## FLEXCUBE -> canonical (`FlexcubeToCanonicalMapper`)
 | FLEXCUBE | Canonical | Rule | Status |

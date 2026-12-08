@@ -69,7 +69,7 @@ export function individualRequest(): FlexcubeCustomerRequest {
 /** The REIS body the workflow builds today for individualRequest() (systemId = CIF). */
 export function expectedIndividualReisRequest(): Record<string, unknown> {
   return {
-    systemName: 'Flexcube',
+    systemName: 'FLEXCUBE',
     systemId: CIF,
     formId: 1,
     items: {
@@ -137,6 +137,8 @@ export function corporateRequest(): FlexcubeCustomerRequest {
           PASSPORT_NUMBER: 'P0000002',
           PASSPORT_ISSUE_DATE: '2020-01-01',
           PASSPORT_EXPIRY_DATE: '2030-01-01',
+          PARTY_CIF: '00067801',
+          PARTY_CIF_COUNT: 1,
         },
         {
           KYC_ID: '8',
@@ -146,6 +148,8 @@ export function corporateRequest(): FlexcubeCustomerRequest {
           ADDRESS_COUNTRY: 'TN',
           HAS_CUSTOM_ROW: true,
           TIN: 'TR-0002',
+          PARTY_CIF: '00067802',
+          PARTY_CIF_COUNT: 1,
         },
       ],
     },
@@ -154,7 +158,7 @@ export function corporateRequest(): FlexcubeCustomerRequest {
 
 export function expectedCorporateReisRequest(): Record<string, unknown> {
   return {
-    systemName: 'Flexcube',
+    systemName: 'FLEXCUBE',
     systemId: CORPORATE_CIF,
     formId: 2,
     items: {
@@ -191,8 +195,8 @@ export function expectedCorporateReisRequest(): Record<string, unknown> {
           tin: 'PASS',
         },
         relationshipId: 3,
-        systemName: 'Flexcube',
-        systemId: `${CORPORATE_KYC_REF}-7`,
+        systemName: 'FLEXCUBE',
+        systemId: '00067801',
       },
       {
         formId: 4,
@@ -203,8 +207,8 @@ export function expectedCorporateReisRequest(): Record<string, unknown> {
           trade_no: 'TR-0002',
         },
         relationshipId: 7,
-        systemName: 'Flexcube',
-        systemId: `${CORPORATE_KYC_REF}-8`,
+        systemName: 'FLEXCUBE',
+        systemId: '00067802',
       },
     ],
   };

@@ -67,14 +67,21 @@ export const CORPORATE_PRODUCTS_SQL = `
    WHERE KYC_REF_NO = :kycRefNo ORDER BY PRODUCT_CODE`;
 
 /**
- * Key persons of a corporate KYC. LEFT JOIN: a missing CUSTOM row comes back as
+ * Key persons of a corporate KYC. KYC_ID is the key person's own KYC reference (UAT1 08/12/2026); its CIF is read
+ * from STTM_CUSTOMER_CUSTOM (PARTY_CIF, with PARTY_CIF_COUNT to reject a missing or ambiguous CIF) and is the
+ * relation's REIS systemId (bank decision 08/12/2026).
+ LEFT JOIN: a missing CUSTOM row comes back as
  * CUSTOM_KYC_REF_NO = NULL and is reported as a validation error, never silently dropped.
  */
 export const corporateKeypersonsSql = (typeColumn: string): string => `
   SELECT k.KYC_ID, k.NAME, cu.${typeColumn} AS KYC_KEYPERSON_TYPE, k.RELATIONSHIP, k.DATE_OF_BIRTH,
          k.NATIONALITY, k.ADDRESS_COUNTRY, k.PLACE_OF_BIRTH, k.TIN,
          cu.KYC_REF_NO AS CUSTOM_KYC_REF_NO, cu.FIRST_NAME, cu.LAST_NAME, cu.PASSPORT_NUMBER,
-         cu.PASSPORT_ISSUE_DATE, cu.PASSPORT_EXPIRY_DATE, cu.PLACE_OF_ISSUE, cu.NATIONAL_ID
+         cu.PASSPORT_ISSUE_DATE, cu.PASSPORT_EXPIRY_DATE, cu.PLACE_OF_ISSUE, cu.NATIONAL_ID,
+         (SELECT COUNT(*) FROM STTM_CUSTOMER_CUSTOM pc
+           WHERE pc.KYC_REF_NO = TRIM(k.KYC_ID)) AS PARTY_CIF_COUNT,
+         (SELECT MIN(pc.CUSTOMER_NO) FROM STTM_CUSTOMER_CUSTOM pc
+           WHERE pc.KYC_REF_NO = TRIM(k.KYC_ID)) AS PARTY_CIF
     FROM STTM_KYC_CORP_KEYPERSONS k
     LEFT JOIN STTM_KYC_CORP_KEYPERSONS_CUSTOM cu
       ON cu.KYC_REF_NO = k.KYC_REF_NO AND cu.KYC_ID = k.KYC_ID AND cu.NAME = k.NAME

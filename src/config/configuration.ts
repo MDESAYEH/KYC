@@ -11,7 +11,7 @@ export interface AppConfig {
     userName: string | undefined;
     password: string | undefined;
     timeoutMs: number | undefined;
-    /** REIS systemName sent on every request. Confirmed value: "Flexcube". */
+    /** REIS systemName sent on every request: "FLEXCUBE" (upper case, bank decision 08/12/2026). */
     systemName: string;
   };
   webhook: {
@@ -81,7 +81,7 @@ export function loadConfiguration(env: NodeJS.ProcessEnv = process.env): AppConf
       userName: str(env.REIS_USERNAME),
       password: str(env.REIS_PASSWORD),
       timeoutMs: num(env.REIS_TIMEOUT_MS),
-      systemName: str(env.REIS_SYSTEM_NAME) ?? 'Flexcube',
+      systemName: str(env.REIS_SYSTEM_NAME) ?? 'FLEXCUBE',
     },
     webhook: {
       securityMode: str(env.WEBHOOK_SECURITY_MODE),

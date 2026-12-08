@@ -2,8 +2,8 @@ import { ReisRelationshipId } from '../reis/dto';
 
 /**
  * Corporate key persons (STTM_KYC_CORP_KEYPERSONS + STTM_KYC_CORP_KEYPERSONS_CUSTOM) -> REIS
- * related parties. Two small, swappable pieces live here: the FLEXCUBE RELATIONSHIP code table
- * and the related-party systemId rule.
+ * related parties: the FLEXCUBE RELATIONSHIP code table. The related party's systemId is its own
+ * CIF (flexcube-kyc.queries.ts, bank decision 08/12/2026).
  */
 
 /** STTM_KYC_CORP_KEYPERSONS.KYC_KEYPERSON_TYPE: I = individual (formId 3), C = company (formId 4). */
@@ -23,13 +23,3 @@ export const RELATIONSHIP_CODE_TO_REIS_ID: Readonly<Record<string, ReisRelations
   OWNER: ReisRelationshipId.OWNER,
   SHAREHOLDE: ReisRelationshipId.SHAREHOLDE,
 };
-
-/** Builds the REIS systemId of a related party from the company KYC_REF_NO and the key person KYC_ID. */
-export type RelatedPartySystemIdStrategy = (companyKycRefNo: string, kycId: string) => string;
-
-/**
- * Default rule: `${companyKycRefNo}-${KYC_ID}`, both trimmed. KYC_ID is free user input (unique
- * only within one company), so it is never used alone. The caller guarantees a non-blank KYC_ID.
- */
-export const companyKycRefNoDashKycId: RelatedPartySystemIdStrategy = (companyKycRefNo, kycId) =>
-  `${companyKycRefNo.trim()}-${kycId.trim()}`;

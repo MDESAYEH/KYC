@@ -659,13 +659,48 @@ describe('KycWorkflow.submit: validation before REIS', () => {
     assert.deepEqual(s.cases.all(), []);
   });
 
+  it('the related party systemId is its own CIF; a key person without one CIF, or pointing at the company, is refused', async () => {
+    const cases: [string, (r: FlexcubeCustomerRequest) => void, string, string][] = [
+      [
+        'no CIF',
+        (r) =>
+          Object.assign(r.corporate!.RELATED_PARTIES![0], {
+            PARTY_CIF: undefined,
+            PARTY_CIF_COUNT: 0,
+          }),
+        'MISSING_REQUIRED_FIELD',
+        'RELATED_PARTIES[0].CIF of KYC_ID (create the key person as a customer first)',
+      ],
+      [
+        'two CIFs',
+        (r) => Object.assign(r.corporate!.RELATED_PARTIES![0], { PARTY_CIF_COUNT: 2 }),
+        'INVALID_FIELD_VALUE',
+        'is linked to more than one CIF',
+      ],
+      [
+        "the company's own KYC",
+        (r) => Object.assign(r.corporate!.RELATED_PARTIES![0], { KYC_ID: CORPORATE_KYC_REF }),
+        'INVALID_FIELD_VALUE',
+        "is the company's own KYC",
+      ],
+    ];
+    for (const [name, change, code, text] of cases) {
+      const s = setup();
+      const request = corporateRequest();
+      change(request);
+      const result = failed(await s.workflow.submit(request, { seqNo: 1 }));
+      assert.equal(result.code, code, name);
+      assert.ok(result.message.includes(text), `${name}: ${result.message}`);
+      assert.equal(s.reis.sent.length, 0, name);
+    }
+  });
+
   it('a key person whose systemId equals the CIF is refused', async () => {
     const s = setup();
     const result = failed(
-      await s.workflow.submit(
-        Object.assign(corporateRequest(), { CUSTOMER_NO: `${CORPORATE_KYC_REF}-7` }),
-        { seqNo: 1 },
-      ),
+      await s.workflow.submit(Object.assign(corporateRequest(), { CUSTOMER_NO: '00067801' }), {
+        seqNo: 1,
+      }),
     );
     assert.equal(result.code, 'INVALID_FIELD_VALUE');
     assert.equal(

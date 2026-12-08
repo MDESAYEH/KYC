@@ -61,6 +61,10 @@ export interface FlexcubeRelatedPartyDto {
   TIN?: string;
   /** false when the LEFT JOIN found no STTM_KYC_CORP_KEYPERSONS_CUSTOM row (the party type lives there). */
   HAS_CUSTOM_ROW?: boolean;
+  /** CIF of the key person's own KYC (KYC_ID) in STTM_CUSTOMER_CUSTOM: the relation's REIS systemId. */
+  PARTY_CIF?: string;
+  /** How many CIFs STTM_CUSTOMER_CUSTOM holds for KYC_ID (exactly one is required). */
+  PARTY_CIF_COUNT?: number;
   /** English name (FLEXCUBE keeps the Arabic full name in NAME). */
   FIRST_NAME?: string;
   LAST_NAME?: string;

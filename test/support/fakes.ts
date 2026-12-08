@@ -169,7 +169,7 @@ export const TEST_REIS_CONFIG: ReisConfig = Object.freeze({
   userName: 'test-user',
   password: 'not-a-secret',
   timeoutMs: 1000,
-  systemName: 'Flexcube',
+  systemName: 'FLEXCUBE',
 });
 
 /** The real mapper (strict ISO dates, Y/N resident) and transformer over in-memory reference mappings. */
