@@ -98,6 +98,21 @@ export class CifSourcesDisagreeError extends Error {
   }
 }
 
+/**
+ * A REIS body for comparison: systemName in upper case at every level (envelope and relations), so the switch from
+ * "Flexcube" to "FLEXCUBE" (08/12/2026) does not make an unchanged KYC look changed.
+ */
+export function withoutNameCase(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(withoutNameCase);
+  if (value === null || typeof value !== 'object') return value;
+  return Object.fromEntries(
+    Object.entries(value as Record<string, unknown>).map(([k, v]) => [
+      k,
+      k === 'systemName' && typeof v === 'string' ? v.toUpperCase() : withoutNameCase(v),
+    ]),
+  );
+}
+
 const isTechnical = (error: unknown) =>
   oracleErrorCode(error) !== undefined || error instanceof InvalidSqlBindsError;
 
@@ -431,7 +446,10 @@ export class TriggerSyncService {
     } catch {
       return false;
     }
-    return JSON.stringify(await this.workflow.preview(request)) === JSON.stringify(previous);
+    return (
+      JSON.stringify(withoutNameCase(await this.workflow.preview(request))) ===
+      JSON.stringify(withoutNameCase(previous))
+    );
   }
 
   /** Stores the workflow result on the staging row and decides retry / done. */

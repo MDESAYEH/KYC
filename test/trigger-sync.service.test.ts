@@ -1287,6 +1287,20 @@ describe('TriggerSyncService: a trigger that keeps coming back to R (UAT1, 08/12
     );
   });
 
+  it('a request stored with systemName "Flexcube" counts as unchanged once the adapter sends "FLEXCUBE"', async () => {
+    const s = setup();
+    sent(s, JSON.stringify({ systemId: CIF, profession: 'ENG', systemName: 'Flexcube' }));
+    s.workflow.preview = async (r) => ({
+      systemId: r.CUSTOMER_NO,
+      profession: r.individual?.PROFESSION ?? null,
+      systemName: 'FLEXCUBE',
+    });
+
+    assert.deepEqual(await s.service.runOnce(), summary({ found: 1, skipped: 1 }));
+    assert.equal(s.workflow.submitted.length, 0);
+    assert.equal(s.db.trigger(CIF), 'P');
+  });
+
   it('FCUBS setting R again after every send: one submission, then nothing however many passes run', async () => {
     const s = setup();
     sent(s, '{"before":"correction"}');
