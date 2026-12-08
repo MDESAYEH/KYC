@@ -118,6 +118,7 @@ export function createTriggerSync(
       recheckDelayMs: flexcube.syncRecheckDelayMs,
       cifAllowlist: new Set(flexcube.syncCifAllowlist),
       scanTimeEnabled: flexcube.scanTimeEnabled,
+      revalueMinGapMs: flexcube.syncRevalueMinGapMs,
     },
   );
 }

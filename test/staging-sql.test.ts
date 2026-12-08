@@ -507,6 +507,7 @@ describe('CustomerTriggerSource SQL and rows', () => {
         MAX_SEQ_NO: 2,
         OPEN_ROWS: 0,
         RETRY_COUNT: 0,
+        LAST_REQUEST: '{"sent":2}',
       },
       {
         CUSTOMER_NO: '00012346',
@@ -515,6 +516,7 @@ describe('CustomerTriggerSource SQL and rows', () => {
         MAX_SEQ_NO: 3,
         OPEN_ROWS: 1,
         RETRY_COUNT: 1,
+        LAST_REQUEST: '{"sent":2}',
       },
       {
         CUSTOMER_NO: '00012347',
@@ -526,7 +528,7 @@ describe('CustomerTriggerSource SQL and rows', () => {
       },
     ];
     const base = { higherRows: 0, picked: false, recheck: false, revaluation: true };
-    assert.deepEqual(await source.findRevaluations(5, true), [
+    assert.deepEqual(await source.findRevaluations(5, true, 300), [
       {
         customerNo: '00012345',
         kycRefNo: 'K1',
@@ -535,6 +537,7 @@ describe('CustomerTriggerSource SQL and rows', () => {
         stagingRows: 0,
         retryCount: 0,
         ...base,
+        previousRequest: '{"sent":2}',
       },
       {
         customerNo: '00012346',
@@ -562,10 +565,18 @@ describe('CustomerTriggerSource SQL and rows', () => {
       doneStatus: 'S',
       pendingWord: 'PENDING',
       pendingAnswer: '"status":"PENDING"',
+      minGapSeconds: 300,
       maxRows: 5,
     });
     const sql = flat(db.last.sql);
     assert.match(sql, /WHERE t.READY_TO_SCAN = :revalueStatus /);
+    assert.ok(
+      sql.includes(
+        'AND NOT EXISTS (SELECT 1 FROM STTM_KYC_REIS_PAYLOAD_CUSTOM g WHERE g.KYC_REF_NO = t.KYC_REF_NO ' +
+          'AND g.REQ_DATE > SYSDATE - (:minGapSeconds / 86400))',
+      ),
+    );
+    assert.match(sql, /AS LAST_REQUEST /);
     assert.match(sql, /KYC_CUST_TYPE IN \('R', 'C'\)/);
     assert.ok(
       sql.includes(
@@ -576,7 +587,7 @@ describe('CustomerTriggerSource SQL and rows', () => {
       ),
     );
     assert.doesNotMatch(sql, /MAKER_DT_STAMP/);
-    await source.findRevaluations(5, false);
+    await source.findRevaluations(5, false, 300);
     assert.match(db.last.sql, /KYC_CUST_TYPE IN \('R'\)/);
   });
 

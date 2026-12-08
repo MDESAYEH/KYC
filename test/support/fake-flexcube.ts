@@ -35,6 +35,8 @@ export interface StagingRow {
   finalStatus: string | null;
   /** RES_DATE, as an increasing counter (only its order matters). */
   resDate: number;
+  /** REQ_DATE (set by a claim), in seconds of the fake clock; undefined when never claimed. */
+  claimedAt?: number;
 }
 
 interface TriggerRow {
@@ -81,6 +83,12 @@ export class FakeFlexcube {
   readonly calls: PortCall[] = [];
   private readonly faults = new Map<string, { fn: Fault; times: number }>();
   private clock = 0;
+  /** SYSDATE of the fake database, in seconds (tests move it forward). */
+  seconds = 0;
+
+  now(): number {
+    return this.seconds;
+  }
 
   /** A CIF FCUBS created or modified and authorized: trigger U at revision `modNo`. */
   addCif(
@@ -197,8 +205,12 @@ export class FakeTriggerSource implements TriggerPort {
     );
   }
 
-  findRevaluations(maxRows: number, corporate: boolean): Promise<TriggerWork[]> {
-    return this.db.run('trigger.findRevaluations', [maxRows, corporate], () =>
+  findRevaluations(
+    maxRows: number,
+    corporate: boolean,
+    minGapSeconds: number,
+  ): Promise<TriggerWork[]> {
+    return this.db.run('trigger.findRevaluations', [maxRows, corporate, minGapSeconds], () =>
       [...this.db.triggers.values()]
         .filter(
           (t) =>
@@ -209,6 +221,7 @@ export class FakeTriggerSource implements TriggerPort {
               .some(
                 (r) =>
                   r.status === 'W' ||
+                  (r.claimedAt !== undefined && this.db.now() - r.claimedAt < minGapSeconds) ||
                   (r.status === 'S' &&
                     (r.finalStatus === 'PENDING' ||
                       (r.finalStatus === null && (r.response ?? '').includes(PENDING_ANSWER)))),
@@ -222,6 +235,7 @@ export class FakeTriggerSource implements TriggerPort {
           const latest = rows.find((r) => r.seqNo === max);
           const open =
             latest !== undefined && latest.status === 'N' && OWN_MSGID.test(latest.msgId);
+          const sent = rows.filter((r) => r.request !== null).sort((a, b) => b.seqNo - a.seqNo)[0];
           return {
             ...this.identity(t.customerNo, t.kycRefNo, open ? max : max + 1),
             stagingRows: open ? 1 : 0,
@@ -230,6 +244,7 @@ export class FakeTriggerSource implements TriggerPort {
             picked: false,
             recheck: false,
             revaluation: true,
+            ...(!open && sent?.request != null ? { previousRequest: sent.request } : {}),
           };
         }),
     );
@@ -395,7 +410,12 @@ export class FakeStaging implements StagingPort {
   }
 
   claim(key: StagingKey): Promise<boolean> {
-    return this.db.run('staging.claim', [key], () => this.move(key, ['N'], 'W'));
+    return this.db.run('staging.claim', [key], () => {
+      const moved = this.move(key, ['N'], 'W');
+      const row = this.db.row(key.kycRefNo, key.seqNo);
+      if (moved && row) row.claimedAt = this.db.now();
+      return moved;
+    });
   }
 
   release(key: StagingKey): Promise<boolean> {

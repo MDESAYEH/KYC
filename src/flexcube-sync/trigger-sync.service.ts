@@ -41,6 +41,8 @@ export interface TriggerSyncOptions {
   retryDelayMs: number;
   /** Wait before a validation failure is checked again (FLEXCUBE_SYNC_RECHECK_DELAY_MS). */
   recheckDelayMs: number;
+  /** Minimum time between two submissions of a KYC through R (FLEXCUBE_SYNC_REVALUE_MIN_GAP_MS). */
+  revalueMinGapMs?: number;
   /** Only these CIFs are sent; empty = all (FLEXCUBE_SYNC_CIF_ALLOWLIST). */
   cifAllowlist: ReadonlySet<string>;
   /** Write STTM_CUSTOMER_CUSTOM.SCAN_TIME before each send (FLEXCUBE_SCAN_TIME_ENABLED). */
@@ -50,6 +52,8 @@ export interface TriggerSyncOptions {
 
 /** A claimed row older than this (well above the REIS timeout) belongs to a worker that died. */
 export const STALE_CLAIM_MINUTES = 5;
+/** Default minimum time between two submissions of a KYC through R (5 minutes). */
+export const DEFAULT_REVALUE_MIN_GAP_MS = 300_000;
 /** This many technical (database) failures in a row end the pass; the next pass tries again. */
 export const MAX_TECHNICAL_FAILURES = 3;
 
@@ -154,7 +158,11 @@ export class TriggerSyncService {
     const corporate = await this.details.refreshCorporateSupport(this.now());
     const work = [
       ...(await this.triggers.findReady(batchSize, corporate)),
-      ...(await this.triggers.findRevaluations(batchSize, corporate)),
+      ...(await this.triggers.findRevaluations(
+        batchSize,
+        corporate,
+        Math.ceil((this.options.revalueMinGapMs ?? DEFAULT_REVALUE_MIN_GAP_MS) / 1000),
+      )),
       ...(await this.triggers.findRetryDue(batchSize, corporate, Math.ceil(retryDelayMs / 1000))),
       ...(await this.triggers.findRecheckDue(
         batchSize,
@@ -222,6 +230,13 @@ export class TriggerSyncService {
     runId: string,
     progress: Progress,
   ): Promise<ItemResult> {
+    if (
+      work.revaluation &&
+      work.stagingRows === 0 &&
+      (await this.revaluationUnchanged(work, runId))
+    ) {
+      return SKIPPED;
+    }
     if (work.stagingRows === 0 && !(await this.staging.insertNew(key, randomUUID()))) {
       return SKIPPED; // another instance took it
     }
@@ -234,7 +249,11 @@ export class TriggerSyncService {
 
     progress.step = 'load';
     const request = await this.loadRequest(work);
-    if (work.previousRequest !== undefined && (await this.unchanged(work, request))) {
+    if (
+      work.recheck &&
+      work.previousRequest !== undefined &&
+      (await this.unchanged(work, request))
+    ) {
       // REIS refused exactly this request: wait until the data is corrected in FLEXCUBE.
       await this.staging.unclaimFailed(key);
       return SKIPPED;
@@ -364,6 +383,29 @@ export class TriggerSyncService {
         ? this.staging.scheduleRetry(key, { response: { error: code } })
         : this.giveBackClaim(work, key)
     ).catch(() => false);
+  }
+
+  /**
+   * An R whose KYC data builds exactly the latest request sent to REIS is not sent again: the trigger goes back to P,
+   * nothing is staged. Data that cannot be read or built goes the normal way (staged, E with its reason).
+   */
+  private async revaluationUnchanged(work: TriggerWork, runId: string): Promise<boolean> {
+    if (work.previousRequest === undefined) return false;
+    let same: boolean;
+    try {
+      same = await this.unchanged(work, await this.loadRequest(work));
+    } catch {
+      return false;
+    }
+    if (!same) return false;
+    await this.triggers.markPicked(work);
+    this.logger.warn({
+      event: 'flexcube.trigger.revaluationUnchanged',
+      runId,
+      kycRefNo: work.kycRefNo,
+      seqNo: work.seqNo,
+    });
+    return true;
   }
 
   /** Best effort: a failed SCAN_TIME write is logged and never stops the send. */

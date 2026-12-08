@@ -1169,6 +1169,8 @@ describe('TriggerSyncService: revaluation (trigger R)', () => {
 
     assert.deepEqual(await s.service.runOnce(), summary({ found: 1, sent: 1 }));
     assert.deepEqual(s.afterQueries(), [
+      'details.load',
+      'workflow.preview',
       'staging.insertNew',
       'staging.claim',
       'details.load',
@@ -1251,6 +1253,85 @@ describe('TriggerSyncService: revaluation (trigger R)', () => {
   });
 });
 
+describe('TriggerSyncService: a trigger that keeps coming back to R (UAT1, 08/12/2026)', () => {
+  beforeEach(() => logs.clear());
+
+  /** The request the scripted workflow builds from detailsOf(KYC_REF): what REIS received last time. */
+  const SAME_AS_SENT = JSON.stringify({ systemId: CIF, profession: 'ENG' });
+
+  function sent(s: Setup, request: string) {
+    s.db.addCif(CIF, KYC_REF, { modNo: 1, trigger: 'R' });
+    s.details.details.set(KYC_REF, detailsOf(KYC_REF));
+    s.db.addRow({
+      kycRefNo: KYC_REF,
+      seqNo: 1,
+      status: 'S',
+      request,
+      response: '{"status":"CLEAN"}',
+      finalStatus: 'CLEAN',
+    });
+  }
+
+  it('R with data unchanged since the last request sent: nothing sent, nothing staged, trigger back to P', async () => {
+    const s = setup();
+    sent(s, SAME_AS_SENT);
+
+    assert.deepEqual(await s.service.runOnce(), summary({ found: 1, skipped: 1 }));
+    assert.deepEqual(s.afterQueries(), ['details.load', 'workflow.preview', 'trigger.markPicked']);
+    assert.equal(s.workflow.submitted.length, 0);
+    assert.equal(s.db.rowsOf(KYC_REF).length, 1);
+    assert.equal(s.db.trigger(CIF), 'P');
+    assert.deepEqual(
+      logs.of('flexcube.trigger.revaluationUnchanged').map((l) => [l.kycRefNo, l.seqNo]),
+      [[KYC_REF, 2]],
+    );
+  });
+
+  it('FCUBS setting R again after every send: one submission, then nothing however many passes run', async () => {
+    const s = setup();
+    sent(s, '{"before":"correction"}');
+    // REIS receives the request built from today's data (what preview() builds), stored as REQUEST
+    s.workflow.willReturn({
+      ...onboarded(ReisOnboardingStatus.CLEAN),
+      reisRequest: JSON.parse(SAME_AS_SENT),
+    } as KycSubmissionResult);
+
+    for (let pass = 0; pass < 20; pass++) {
+      await s.service.runOnce();
+      const t = s.db.triggers.get(CIF);
+      if (t) t.readyToScan = 'R'; // the external process flips it back at once
+      s.db.seconds += 60; // well past the minimum gap
+    }
+    assert.equal(s.workflow.submitted.length, 1);
+    assert.equal(s.db.rowsOf(KYC_REF).length, 2);
+    assert.ok(logs.of('flexcube.trigger.revaluationUnchanged').length > 10);
+  });
+
+  it('a changed R within the minimum gap waits; after the gap it is sent', async () => {
+    const s = setup({ revalueMinGapMs: 300_000 });
+    sent(s, '{"first":true}');
+    s.workflow.willReturn(onboarded(ReisOnboardingStatus.CLEAN));
+    await s.service.runOnce();
+    assert.equal(s.workflow.submitted.length, 1);
+
+    // the data changes again right after: the new R waits for the gap
+    const t = s.db.triggers.get(CIF);
+    if (t) t.readyToScan = 'R';
+    s.details.details.set(
+      KYC_REF,
+      detailsOf(KYC_REF, (r) => (r.individual!.PROFESSION = 'DOC')),
+    );
+    s.db.seconds += 60;
+    assert.deepEqual(await s.service.runOnce(), summary({}));
+    assert.equal(s.db.trigger(CIF), 'R');
+
+    s.db.seconds += 300;
+    s.workflow.willReturn(onboarded(ReisOnboardingStatus.CLEAN));
+    assert.deepEqual(await s.service.runOnce(), summary({ found: 1, sent: 1 }));
+    assert.equal(s.workflow.submitted.length, 2);
+  });
+});
+
 describe('TriggerSyncService: SCAN_TIME', () => {
   beforeEach(() => logs.clear());
 
@@ -1300,7 +1381,7 @@ describe('TriggerSyncService: selection', () => {
         ['staging.recoverStale', [STALE_CLAIM_MINUTES]],
         ['details.refreshCorporateSupport', [42]],
         ['trigger.findReady', [7, true]],
-        ['trigger.findRevaluations', [7, true]],
+        ['trigger.findRevaluations', [7, true, 300]],
         ['trigger.findRetryDue', [7, true, 2]],
         ['trigger.findRecheckDue', [7, true, 300]],
       ],
@@ -1450,6 +1531,7 @@ describe('createTriggerSync (FLEXCUBE_* configuration)', () => {
             'doneStatus',
             'pendingWord',
             'pendingAnswer',
+            'minGapSeconds',
             'maxRows',
           ],
         ],

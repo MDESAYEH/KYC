@@ -53,7 +53,10 @@ export interface TriggerWork {
   recheck: boolean;
   /** Trigger R: a new submission of a KYC already sent (revaluation). */
   revaluation?: boolean;
-  /** For a recheck after a REIS rejection: the REQUEST that was refused (sent again only if the data changed). */
+  /**
+   * For a recheck after a REIS rejection: the REQUEST that was refused (sent again only if the data changed). For a
+   * revaluation: the latest REQUEST sent (an R whose data did not change is not sent).
+   */
   previousRequest?: string;
 }
 
@@ -93,8 +96,10 @@ export const readyCustomersSql = (
 
 /**
  * R rows (revaluation) of an open KYC master row, once the KYC's previous submission is closed: no row in progress
- * (claimed) and no answer still waiting for the REIS decision (PENDING). The submission is the highest SEQ_NO + 1,
- * or the highest one when it is our N row (a revaluation whose claim was handed back before the trigger was picked).
+ * (claimed), no answer still waiting for the REIS decision (PENDING), and no submission claimed within the minimum
+ * gap (a trigger that comes back to R at once never floods REIS). The submission is the highest SEQ_NO + 1, or the
+ * highest one when it is our N row (a revaluation whose claim was handed back before the trigger was picked).
+ * LAST_REQUEST is the latest request sent to REIS: an R whose data did not change is not sent again.
  */
 export const readyRevaluationsSql = (stagingTable: string, corporate: boolean): string =>
   `SELECT t.CUSTOMER_NO, t.KYC_REF_NO, m.KYC_CUST_TYPE,
@@ -107,7 +112,11 @@ export const readyRevaluationsSql = (stagingTable: string, corporate: boolean): 
           (SELECT NVL(MAX(s.RETRY_COUNT), 0) FROM ${stagingTable} s
             WHERE s.KYC_REF_NO = t.KYC_REF_NO AND s.PROCESS_STATUS = :newStatus
               AND NOT EXISTS (SELECT 1 FROM ${stagingTable} h
-                               WHERE h.KYC_REF_NO = s.KYC_REF_NO AND h.SEQ_NO > s.SEQ_NO)) AS RETRY_COUNT
+                               WHERE h.KYC_REF_NO = s.KYC_REF_NO AND h.SEQ_NO > s.SEQ_NO)) AS RETRY_COUNT,
+          (SELECT s.REQUEST FROM ${stagingTable} s
+            WHERE s.KYC_REF_NO = t.KYC_REF_NO AND s.REQUEST IS NOT NULL
+              AND s.SEQ_NO = (SELECT MAX(x.SEQ_NO) FROM ${stagingTable} x
+                               WHERE x.KYC_REF_NO = t.KYC_REF_NO AND x.REQUEST IS NOT NULL)) AS LAST_REQUEST
      FROM ${customerTriggerTable} t
      JOIN STTM_CUSTOMER c ON c.CUSTOMER_NO = t.CUSTOMER_NO
      JOIN STTM_KYC_MASTER m ON m.KYC_REF_NO = t.KYC_REF_NO
@@ -120,6 +129,9 @@ export const readyRevaluationsSql = (stagingTable: string, corporate: boolean): 
                               OR (b.PROCESS_STATUS = :doneStatus AND b.REIS_FINAL_STATUS = :pendingWord)
                               OR (b.PROCESS_STATUS = :doneStatus AND b.REIS_FINAL_STATUS IS NULL
                                   AND INSTR(b.RESPONSE, :pendingAnswer) > 0)))
+      AND NOT EXISTS (SELECT 1 FROM ${stagingTable} g
+                       WHERE g.KYC_REF_NO = t.KYC_REF_NO
+                         AND g.REQ_DATE > SYSDATE - (:minGapSeconds / 86400))
     ORDER BY t.KYC_REF_NO
     FETCH FIRST :maxRows ROWS ONLY`;
 
@@ -220,6 +232,7 @@ const toRevaluation = (r: SqlRow): TriggerWork => {
     picked: false,
     recheck: false,
     revaluation: true,
+    ...(!open && r.LAST_REQUEST != null ? { previousRequest: String(r.LAST_REQUEST) } : {}),
   };
 };
 
@@ -270,8 +283,15 @@ export class CustomerTriggerSource {
     return rows.map((r) => toWork(r, false));
   }
 
-  /** Revaluations (trigger R) whose previous submission is closed. Not limited by the cut-off. */
-  async findRevaluations(maxRows: number, corporate: boolean): Promise<TriggerWork[]> {
+  /**
+   * Revaluations (trigger R) whose previous submission is closed and older than `minGapSeconds`. Not limited by the
+   * cut-off.
+   */
+  async findRevaluations(
+    maxRows: number,
+    corporate: boolean,
+    minGapSeconds: number,
+  ): Promise<TriggerWork[]> {
     const rows = await this.db.query(this.sql.revalue[corporate ? 'corporate' : 'individual'], {
       newStatus: StagingProcessStatus.NEW,
       revalueStatus: TRIGGER_REVALUE,
@@ -279,6 +299,7 @@ export class CustomerTriggerSource {
       doneStatus: StagingProcessStatus.SUCCESS,
       pendingWord: 'PENDING',
       pendingAnswer: '"status":"PENDING"',
+      minGapSeconds,
       maxRows,
     });
     return rows.map(toRevaluation);

@@ -19,7 +19,10 @@ previous one ended, so two passes never overlap. A failing pass is logged and th
    to REIS (list in the e-mail of 01/12/2026). A new submission at the KYC's highest `SEQ_NO + 1`; earlier rows are kept
    unchanged. Taken only once the previous submission is closed: no row of the KYC claimed (`W`) and none waiting for
    REIS' decision (`S` with `PENDING`); until then the trigger stays `R`. A BLOCKED customer is revalued too. Not limited
-   by `FLEXCUBE_SYNC_START_DATE`.
+   by `FLEXCUBE_SYNC_START_DATE`. Two guards (08/12/2026, after a KYC was sent 348 times on UAT1 because its trigger came
+   back to `R` right after every send): an `R` whose data builds exactly the latest request sent to REIS is not sent
+   (trigger back to `P`, log `flexcube.trigger.revaluationUnchanged`), and a KYC is not sent through `R` again within
+   `FLEXCUBE_SYNC_REVALUE_MIN_GAP_MS` (default 5 minutes) of its previous claim.
 4. **Retries due**: our `N` rows with `RETRY_COUNT > 0`, last attempt older than `FLEXCUBE_SYNC_RETRY_DELAY_MS`, trigger
    still `P`, latest `SEQ_NO` of the KYC.
 5. **Rechecks due**: our `E` rows that failed validation (`RESPONSE` stage `VALIDATION`) or whose data REIS refused
