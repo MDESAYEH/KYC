@@ -23,7 +23,11 @@ import {
 } from './flexcube-date-normalizer';
 import { FLEXCUBE_RESIDENT_PARSER, IFlexcubeResidentParser } from './flexcube-resident-parser';
 import { IFlexcubeToCanonicalMapper } from './flexcube.interfaces';
-import { KEYPERSON_TYPES, RELATIONSHIP_CODE_TO_REIS_ID } from './related-party';
+import {
+  companyCifDashDocument,
+  KEYPERSON_TYPES,
+  RELATIONSHIP_CODE_TO_REIS_ID,
+} from './related-party';
 
 /**
  * FLEXCUBE inbound DTO -> CanonicalKycCustomer. Pure and synchronous: no REIS code translation
@@ -116,7 +120,7 @@ export class FlexcubeToCanonicalMapper implements IFlexcubeToCanonicalMapper {
       financialInfo: this.number(c.FIN_INFO, 'FIN_INFO'),
     };
     this.assign(out, 'tradeNo', this.optional(c.TRADE_NO));
-    const related = this.relatedPersons(base.kycRefNo, c.RELATED_PARTIES);
+    const related = this.relatedPersons(base.kycRefNo, base.customerNo, c.RELATED_PARTIES);
     if (related.length > 0) out.relatedPersons = related;
     return out;
   }
@@ -129,6 +133,7 @@ export class FlexcubeToCanonicalMapper implements IFlexcubeToCanonicalMapper {
    */
   private relatedPersons(
     companyKycRefNo: string,
+    companyCif: string | null,
     parties: FlexcubeRelatedPartyDto[] | undefined,
   ): CanonicalRelatedPerson[] {
     if (parties === undefined || parties === null) return [];
@@ -137,32 +142,27 @@ export class FlexcubeToCanonicalMapper implements IFlexcubeToCanonicalMapper {
     const seen = new Set<string>();
     return parties.map((p, n) => {
       const at = (field: string) => `RELATED_PARTIES[${n}].${field}`;
-      const kycId = requireText(p.KYC_ID, at('KYC_ID')).trim();
-      if (kycId === companyKycRefNo.trim()) {
-        throw new InvalidFieldValueError(
-          at('KYC_ID'),
-          "is the company's own KYC (enter the key person's KYC reference)",
-        );
-      }
-      // The related party's REIS systemId is its own CIF (bank decision 08/12/2026).
-      const cifCount = Number(p.PARTY_CIF_COUNT ?? 0);
-      if (cifCount === 0) {
-        throw new MissingRequiredFieldError(
-          at('CIF of KYC_ID (create the key person as a customer first)'),
-        );
-      }
-      if (cifCount > 1) {
-        throw new InvalidFieldValueError(at('KYC_ID'), 'is linked to more than one CIF');
-      }
-      const systemId = requireText(p.PARTY_CIF, at('CIF of KYC_ID')).trim();
-      if (seen.has(systemId)) {
-        throw new InvalidFieldValueError(at('KYC_ID'), 'duplicate within the same company');
-      }
-      seen.add(systemId);
       // The party type lives in the CUSTOM row (UAT1 17/11/2026): without it nothing can be decided.
       if (p.HAS_CUSTOM_ROW === false) {
         throw new MissingRequiredFieldError(at('STTM_KYC_CORP_KEYPERSONS_CUSTOM'));
       }
+      // Owners are recorded inside the company's KYC, without a CIF of their own (bank decision 08/12/2026):
+      // systemId = <company CIF>-<passport number> (individual) or <company CIF>-<TIN> (company).
+      const documentNo =
+        p.KYC_KEYPERSON_TYPE === 'C'
+          ? requireText(p.TIN, at('TIN'))
+          : requireText(p.PASSPORT_NUMBER, at('PASSPORT_NUMBER'));
+      const systemId = companyCifDashDocument(
+        requireText(companyCif ?? undefined, 'CUSTOMER_NO'),
+        documentNo,
+      );
+      if (seen.has(systemId)) {
+        throw new InvalidFieldValueError(
+          at(p.KYC_KEYPERSON_TYPE === 'C' ? 'TIN' : 'PASSPORT_NUMBER'),
+          'duplicate within the same company',
+        );
+      }
+      seen.add(systemId);
       const common = {
         parentKycRefNo: companyKycRefNo,
         systemId,

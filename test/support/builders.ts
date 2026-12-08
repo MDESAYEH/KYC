@@ -137,8 +137,6 @@ export function corporateRequest(): FlexcubeCustomerRequest {
           PASSPORT_NUMBER: 'P0000002',
           PASSPORT_ISSUE_DATE: '2020-01-01',
           PASSPORT_EXPIRY_DATE: '2030-01-01',
-          PARTY_CIF: '00067801',
-          PARTY_CIF_COUNT: 1,
         },
         {
           KYC_ID: '8',
@@ -148,8 +146,6 @@ export function corporateRequest(): FlexcubeCustomerRequest {
           ADDRESS_COUNTRY: 'TN',
           HAS_CUSTOM_ROW: true,
           TIN: 'TR-0002',
-          PARTY_CIF: '00067802',
-          PARTY_CIF_COUNT: 1,
         },
       ],
     },
@@ -196,7 +192,7 @@ export function expectedCorporateReisRequest(): Record<string, unknown> {
         },
         relationshipId: 3,
         systemName: 'FLEXCUBE',
-        systemId: '00067801',
+        systemId: `${CORPORATE_CIF}-P0000002`,
       },
       {
         formId: 4,
@@ -208,7 +204,7 @@ export function expectedCorporateReisRequest(): Record<string, unknown> {
         },
         relationshipId: 7,
         systemName: 'FLEXCUBE',
-        systemId: '00067802',
+        systemId: `${CORPORATE_CIF}-TR-0002`,
       },
     ],
   };

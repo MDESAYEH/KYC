@@ -659,54 +659,58 @@ describe('KycWorkflow.submit: validation before REIS', () => {
     assert.deepEqual(s.cases.all(), []);
   });
 
-  it('the related party systemId is its own CIF; a key person without one CIF, or pointing at the company, is refused', async () => {
+  it('owners: systemId = <company CIF>-<passport> / <company CIF>-<TIN>; a missing or repeated document is refused', async () => {
+    const s = setup();
+    s.reis.answer(answer(ReisOnboardingStatus.CLEAN));
+    onboarded(await s.workflow.submit(corporateRequest(), { seqNo: 1 }));
+    const relations = (s.reis.sent[0].payload as { relations: { systemId: string }[] }).relations;
+    assert.deepEqual(
+      relations.map((r) => r.systemId),
+      [`${CORPORATE_CIF}-P0000002`, `${CORPORATE_CIF}-TR-0002`],
+    );
+
     const cases: [string, (r: FlexcubeCustomerRequest) => void, string, string][] = [
       [
-        'no CIF',
-        (r) =>
-          Object.assign(r.corporate!.RELATED_PARTIES![0], {
-            PARTY_CIF: undefined,
-            PARTY_CIF_COUNT: 0,
-          }),
+        'individual owner without passport',
+        (r) => (r.corporate!.RELATED_PARTIES![0].PASSPORT_NUMBER = undefined),
         'MISSING_REQUIRED_FIELD',
-        'RELATED_PARTIES[0].CIF of KYC_ID (create the key person as a customer first)',
+        'RELATED_PARTIES[0].PASSPORT_NUMBER',
       ],
       [
-        'two CIFs',
-        (r) => Object.assign(r.corporate!.RELATED_PARTIES![0], { PARTY_CIF_COUNT: 2 }),
-        'INVALID_FIELD_VALUE',
-        'is linked to more than one CIF',
+        'company owner without TIN',
+        (r) => (r.corporate!.RELATED_PARTIES![1].TIN = undefined),
+        'MISSING_REQUIRED_FIELD',
+        'RELATED_PARTIES[1].TIN',
       ],
       [
-        "the company's own KYC",
-        (r) => Object.assign(r.corporate!.RELATED_PARTIES![0], { KYC_ID: CORPORATE_KYC_REF }),
+        'two owners with the same passport',
+        (r) =>
+          r.corporate!.RELATED_PARTIES!.push({
+            ...r.corporate!.RELATED_PARTIES![0],
+            KYC_ID: CORPORATE_KYC_REF,
+          }),
         'INVALID_FIELD_VALUE',
-        "is the company's own KYC",
+        'duplicate within the same company',
       ],
     ];
     for (const [name, change, code, text] of cases) {
-      const s = setup();
+      const t = setup();
       const request = corporateRequest();
       change(request);
-      const result = failed(await s.workflow.submit(request, { seqNo: 1 }));
+      const result = failed(await t.workflow.submit(request, { seqNo: 1 }));
       assert.equal(result.code, code, name);
       assert.ok(result.message.includes(text), `${name}: ${result.message}`);
-      assert.equal(s.reis.sent.length, 0, name);
+      assert.equal(t.reis.sent.length, 0, name);
     }
   });
 
-  it('a key person whose systemId equals the CIF is refused', async () => {
+  it('owners recorded with the company KYC as KYC_ID are accepted', async () => {
     const s = setup();
-    const result = failed(
-      await s.workflow.submit(Object.assign(corporateRequest(), { CUSTOMER_NO: '00067801' }), {
-        seqNo: 1,
-      }),
-    );
-    assert.equal(result.code, 'INVALID_FIELD_VALUE');
-    assert.equal(
-      result.message,
-      'Invalid value for "relation.systemId": collides with the primary CIF',
-    );
+    s.reis.answer(answer(ReisOnboardingStatus.CLEAN));
+    const request = corporateRequest();
+    for (const p of request.corporate!.RELATED_PARTIES!) p.KYC_ID = CORPORATE_KYC_REF;
+    onboarded(await s.workflow.submit(request, { seqNo: 1 }));
+    assert.equal(s.reis.sent.length, 1);
   });
 
   it('records a validation failure on an existing retryable case', async () => {

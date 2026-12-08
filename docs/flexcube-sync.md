@@ -103,9 +103,9 @@ sends the key persons in `relations` of the same REIS call:
 - type `C` -> formId 4: `business_name` = `NAME`, `nationality` = `ADDRESS_COUNTRY`, `trade_no` = `TIN`.
 - `RELATIONSHIP` -> REIS id: AUTHORIZED 1, BENEFICIAR 2, CEO 3, CFO 4, COOWNER 5, MANAGER 6, OWNER 7,
   SHAREHOLDE 8 (`src/flexcube/related-party.ts`). Type `C` accepts only 2, 5, 7, 8.
-- systemId of a related party = its own CIF (bank decision 08/12/2026): `KYC_ID` is the key person's KYC reference and
-  its CIF is read from `STTM_CUSTOMER_CUSTOM`. No CIF, more than one CIF, or `KYC_ID` = the company's own KYC: the
-  request fails validation (E) and is checked again once corrected.
+- systemId of a related party (bank decision 08/12/2026): owners are recorded inside the company's KYC, without a CIF
+  of their own, so it is `<company CIF>-<PASSPORT_NUMBER>` for an individual and `<company CIF>-<TIN>` for a company.
+  A missing document number, or two owners with the same one, fails validation (E, checked again once corrected).
 
 The whole request is rejected before REIS (staging `E`, technical code only) when: a code is unknown
 or not allowed for the party type, `KYC_ID` is blank, two parties share a systemId, an individual's
