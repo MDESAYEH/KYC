@@ -1301,6 +1301,22 @@ describe('TriggerSyncService: a trigger that keeps coming back to R (UAT1, 08/12
     assert.equal(s.db.trigger(CIF), 'P');
   });
 
+  it('R after a submission whose attempts were given up (REIS 500) sends the same data again', async () => {
+    const s = setup();
+    sent(s, '{"before":"update"}');
+    s.db.addRow({
+      kycRefNo: KYC_REF,
+      seqNo: 2,
+      status: 'E',
+      request: SAME_AS_SENT,
+      response: '{"error":"REIS_ONBOARDING_HTTP_5XX","attempts":5}',
+    });
+    s.workflow.willReturn(onboarded(ReisOnboardingStatus.CLEAN));
+
+    assert.deepEqual(await s.service.runOnce(), summary({ found: 1, sent: 1 }));
+    assert.equal(s.workflow.submitted[0].seqNo, 3);
+  });
+
   it('FCUBS setting R again after every send: one submission, then nothing however many passes run', async () => {
     const s = setup();
     sent(s, '{"before":"correction"}');

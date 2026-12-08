@@ -235,7 +235,9 @@ export class FakeTriggerSource implements TriggerPort {
           const latest = rows.find((r) => r.seqNo === max);
           const open =
             latest !== undefined && latest.status === 'N' && OWN_MSGID.test(latest.msgId);
-          const sent = rows.filter((r) => r.request !== null).sort((a, b) => b.seqNo - a.seqNo)[0];
+          const sent = rows
+            .filter((r) => r.status === 'S' && r.request !== null)
+            .sort((a, b) => b.seqNo - a.seqNo)[0];
           return {
             ...this.identity(t.customerNo, t.kycRefNo, open ? max : max + 1),
             stagingRows: open ? 1 : 0,

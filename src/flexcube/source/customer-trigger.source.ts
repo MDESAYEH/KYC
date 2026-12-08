@@ -99,7 +99,8 @@ export const readyCustomersSql = (
  * (claimed), no answer still waiting for the REIS decision (PENDING), and no submission claimed within the minimum
  * gap (a trigger that comes back to R at once never floods REIS). The submission is the highest SEQ_NO + 1, or the
  * highest one when it is our N row (a revaluation whose claim was handed back before the trigger was picked).
- * LAST_REQUEST is the latest request sent to REIS: an R whose data did not change is not sent again.
+ * LAST_REQUEST is the latest request REIS answered (S): an R whose data did not change since is not sent again. A
+ * request that failed (refused, or attempts given up) does not count: an R sends it again.
  */
 export const readyRevaluationsSql = (stagingTable: string, corporate: boolean): string =>
   `SELECT t.CUSTOMER_NO, t.KYC_REF_NO, m.KYC_CUST_TYPE,
@@ -114,9 +115,10 @@ export const readyRevaluationsSql = (stagingTable: string, corporate: boolean): 
               AND NOT EXISTS (SELECT 1 FROM ${stagingTable} h
                                WHERE h.KYC_REF_NO = s.KYC_REF_NO AND h.SEQ_NO > s.SEQ_NO)) AS RETRY_COUNT,
           (SELECT s.REQUEST FROM ${stagingTable} s
-            WHERE s.KYC_REF_NO = t.KYC_REF_NO AND s.REQUEST IS NOT NULL
+            WHERE s.KYC_REF_NO = t.KYC_REF_NO AND s.PROCESS_STATUS = :doneStatus AND s.REQUEST IS NOT NULL
               AND s.SEQ_NO = (SELECT MAX(x.SEQ_NO) FROM ${stagingTable} x
-                               WHERE x.KYC_REF_NO = t.KYC_REF_NO AND x.REQUEST IS NOT NULL)) AS LAST_REQUEST
+                               WHERE x.KYC_REF_NO = t.KYC_REF_NO AND x.PROCESS_STATUS = :doneStatus
+                                 AND x.REQUEST IS NOT NULL)) AS LAST_REQUEST
      FROM ${customerTriggerTable} t
      JOIN STTM_CUSTOMER c ON c.CUSTOMER_NO = t.CUSTOMER_NO
      JOIN STTM_KYC_MASTER m ON m.KYC_REF_NO = t.KYC_REF_NO
