@@ -1,4 +1,4 @@
-# Status — 06/12/2026
+# Status — 12/12/2026
 
 ## Done on UAT1
 
@@ -7,6 +7,10 @@
 - Connectivity: 10.250.100.28 -> 10.250.40.1:443 open; REIS UAT certificate renewed; bank CA in
   `/etc/kyc/aiib-ca.pem` (`NODE_EXTRA_CA_CERTS`).
 - Webhook `POST /customerStatus` on port 3000 with a bearer token, called by REIS UAT (20/11: PENDING -> BLOCKED).
+- **Callback after the 02/12 changes** (08/12): the compliance decision for KYC001 (CIF `00005863`) arrived and was
+  applied to SEQ 1 (`BLOCKED`, `APPLIED`).
+- **Companies with owners** (08/12): three corporate customers with owners sent and `CLEAN`, with the owner systemId
+  below.
 
 ## In the code (20/11/2026)
 
@@ -17,6 +21,21 @@
   (`npm test`, no database or network) was added on 01/12/2026.
 - **Revaluation (trigger `R`)** and **`SCAN_TIME`** (02/12/2026, agreed with Finexta on 01/12/2026): see below.
 
+## In the code (08/12/2026)
+
+- **Revaluation loop stopped** (two KYCs were sent hundreds of times on 08/12 because a trigger set `R` after every
+  send): an `R` whose data builds exactly the latest request REIS answered is not sent and the trigger goes back to `P`
+  (log `flexcube.trigger.revaluationUnchanged`). A minimum gap between two `R` sends of one KYC is available through
+  `FLEXCUBE_SYNC_REVALUE_MIN_GAP_MS` (code default 300000); on UAT1 it is `0`, so `R` is sent at once (bank decision
+  12/12).
+- **The unchanged check compares with the latest `S` row only**, never with a submission whose attempts were given up.
+- **`systemName` is `FLEXCUBE`** in capitals (REIS puts `systemId` in the callback only then); the unchanged check
+  ignores the case of `systemName`.
+- **Owners' systemId** = `<company CIF>-<passport number>` (individual) or `<company CIF>-<TIN>` (company). Owners have
+  no CIF of their own; a duplicate document inside one company is refused.
+- Branches `fix/owner-systemid`, `fix/unchanged-systemname`, `fix/revalue-compare-sent`, `fix/revaluation-loop`,
+  `fix/corp-cif`, `fix/seq-no-comments` and `release-readiness` are all in `main`.
+
 ## Agreed contracts
 
 - **Trigger table** (Finexta, 19/11 and 01/12): FCUBS sets `U` (new CIF: first submission, `SEQ_NO = MOD_NO`) or `R`
@@ -26,20 +45,35 @@
   each send when `FLEXCUBE_SCAN_TIME_ENABLED=true`: `SCAN_TIME` (SYSDATE) and, when still empty, `KYC_CREATION_TIME`
   (`STTM_KYC_MASTER.MAKER_DT_STAMP`, bank decision 02/12).
 - **Account manager**: LOV from a table kept by the bank (01/12); first record `Test001` / `samer.elazabi@aiib.ly`.
-- **OBDX**: an API that authorizes OBDX accounts only was requested from Finexta (01/12); waiting for its specification.
+- **OBDX** (08/12): accounts are authorized through the SOAP service `AuthorizeIACustAcc`, source `FCAT`, maker
+  `FCATOP`; the authorizing user is created by the bank. The service has no restrictions (to raise before production).
+  The OBDX account query is not limited to the customer; an alternative from `STTM_CUST_ACCOUNT` waits for confirmation.
+- **Owners in FLEXCUBE** (Finexta, 08-09/12): owners are recorded inside the company's KYC, without a KYC or CIF of
+  their own, and one person may be an owner in several companies. The owners table key is `KYC_REF_NO + KYC_ID + NAME`
+  (a duplicate gives `ST-VALS-009`), so branches enter the first and last name of each owner. Owner `NAME` accepts
+  English letters only (deployed on UAT1 09/12).
+- **Trigger `R` in FCUBS** (Finexta, 08/12): no longer set by a trigger on the staging table; set when a KYC is amended
+  and authorized. Accounts are frozen on UPDATE only, when the status is not `CLEAN` (deployed on UAT1).
 - **Account authorization**: FCUBS reads the highest SEQ_NO of the KYC; only `REIS_FINAL_STATUS = CLEAN` allows it.
 - **REJECT -> BLOCKED** (bank decision).
-- **REIS identity**: `systemId` = CIF. `account_manager_email` must match the REIS user exactly (case-sensitive).
-  UAT value: `Test001` / `samer.elazabi@aiib.ly`.
+- **REIS identity**: `systemId` = CIF for customers; for owners see "In the code (08/12/2026)".
+  `account_manager_email` must match the REIS user exactly (case-sensitive). UAT value: `Test001` / `samer.elazabi@aiib.ly`.
 
 ## Still to do
 
 Go-live checklist: [production-readiness.md](production-readiness.md). Daily checks: [operations.md](operations.md).
 
-1. Finexta: the `R` customization (work in progress on 01/12). Until then a KYC change can be revalued by setting
-   `READY_TO_SCAN = 'R'` on its CIF (tested 02/12 on CIF `00005822`: SEQ 2 sent, `PENDING`).
-2. Compliance decisions in REIS for KYC001 (CIF `00005863`) and CIF `00005822` (SEQ 2): the callback end to end after
-   the 02/12 changes.
+1. Vneuron (REIS):
+   - allow the same identity document number for one person related to several companies and to an existing
+     customer (error "Identifiants numéro de la pièce d'identité Dupliquer");
+   - fix HTTP 500 when an existing company is updated with added or changed related parties (and the earlier HTTP 400
+     "Not respect relationship entity types" when a related party's relationship changes);
+   - confirm the callback carries `systemId` for customers sent with `FLEXCUBE`;
+   - decision rights for the `reis_integration` account (`aiib_admin` used meanwhile);
+   - clean up the duplicate requests of 08/12 if needed.
+2. Compliance: the REIS decision for CIF `00005822` (SEQ 2), the callback of a revaluation; the account manager list in
+   REIS and in the FLEXCUBE LOV table.
 3. Test document V1.1 (Vneuron): KYC002-KYC009.
-4. Account manager list (compliance) in REIS and in the FLEXCUBE LOV table.
+4. Finexta: confirm `R` on amendment and authorization on UAT1, the mandatory fields, and that account opening is
+   refused unless the highest `SEQ_NO` is `CLEAN`.
 5. Production environment: see the checklist.
