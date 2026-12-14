@@ -9,6 +9,7 @@ import { IMMEDIATE_FINAL_STATUS, ReisFinalStatus, ReisOnboardingStatus } from '.
 import { KycCaseEntity } from './entities/kyc-case.entity';
 import {
   CaseError,
+  expectedReisCustomerId,
   FinalStatusOutcome,
   FinalStatusResult,
   FlexcubeUpdateResult,
@@ -69,7 +70,8 @@ function toDomain(e: KycCaseEntity): KycCase {
 
 /**
  * Why a /customerStatus callback must leave this case alone, or null when it may be applied or compared.
- *  - a different REIS customerId than the stored one is never overwritten;
+ *  - a callback for another REIS customer than the one of the current revision is refused (see
+ *    expectedReisCustomerId);
  *  - CLEAN / REJECT were final in the onboarding response: REIS sends no callback for them;
  *  - without a stored decision, only a REIS_PENDING case of a single revision takes one: an uncertain delivery
  *    needs reconciliation (Bank / REIS decision), and with more than one revision sent under the systemId a late
@@ -79,11 +81,8 @@ function callbackRefusal(
   current: KycCase,
   reisCustomerId?: number | null,
 ): FinalStatusOutcome | null {
-  if (
-    reisCustomerId != null &&
-    current.reisCustomerId !== null &&
-    current.reisCustomerId !== reisCustomerId
-  ) {
+  const expected = expectedReisCustomerId(current);
+  if (reisCustomerId != null && expected !== null && expected !== reisCustomerId) {
     return 'CUSTOMER_ID_MISMATCH';
   }
   if (
@@ -432,7 +431,8 @@ export class TypeOrmKycCaseRepository implements IKycCaseRepository {
         internalRequestStatus: KycRequestStatus.FINALIZED,
         // The REIS decision is stored; the FLEXCUBE update is tracked separately from here on.
         flexcubeUpdateStatus: FlexcubeUpdateStatus.PENDING,
-        ...(reisCustomerId != null && current.reisCustomerId === null ? { reisCustomerId } : {}),
+        // Already checked against the current revision's REIS customer: it becomes the stored one.
+        ...(reisCustomerId != null ? { reisCustomerId } : {}),
       })
       .where('internal_id = :id AND final_status IS NULL AND internal_request_status = :pending', {
         id: current.internalId,

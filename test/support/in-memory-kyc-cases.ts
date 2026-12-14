@@ -3,6 +3,7 @@ import { CustomerType } from '../../src/canonical';
 import { FlexcubeUpdateStatus, KycRequestStatus } from '../../src/common/kyc-status';
 import {
   CaseError,
+  expectedReisCustomerId,
   FinalStatusResult,
   FlexcubeUpdateResult,
   KycCase,
@@ -267,11 +268,8 @@ export class InMemoryKycCaseRepository implements IKycCaseRepository {
       outcome,
       kycCase: structuredClone(this.require(current.internalId)),
     });
-    if (
-      reisCustomerId != null &&
-      current.reisCustomerId !== null &&
-      current.reisCustomerId !== reisCustomerId
-    ) {
+    const expected = expectedReisCustomerId(current);
+    if (reisCustomerId != null && expected !== null && expected !== reisCustomerId) {
       return result('CUSTOMER_ID_MISMATCH');
     }
     if (
@@ -293,7 +291,7 @@ export class InMemoryKycCaseRepository implements IKycCaseRepository {
         finalStatusReceivedCount: 1,
         internalRequestStatus: KycRequestStatus.FINALIZED,
         flexcubeUpdateStatus: FlexcubeUpdateStatus.PENDING,
-        ...(reisCustomerId != null && current.reisCustomerId === null ? { reisCustomerId } : {}),
+        ...(reisCustomerId != null ? { reisCustomerId } : {}),
       });
       return result('APPLIED');
     }

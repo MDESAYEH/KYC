@@ -447,6 +447,34 @@ for (const impl of implementations) {
       );
     });
 
+    it('applyFinalStatus: a resubmission REIS answers under a new customer id takes the callback for that id', async () => {
+      // UAT1 14/12/2026: 00005863 BLOCKED as REIS customer 286, resubmitted (R) and answered as 302
+      const c = await create();
+      await repo.recordOnboardingResult(c.internalId, {
+        reisOnboardingStatus: ReisOnboardingStatus.PENDING,
+        reisId: '286',
+      });
+      assert.equal(
+        (await repo.applyFinalStatus(CIF, ReisFinalStatus.BLOCKED, 286)).outcome,
+        'APPLIED',
+      );
+      await repo.reopenForAmendment(c.internalId, 2, CustomerType.INDIVIDUAL);
+      await repo.recordOnboardingResult(c.internalId, {
+        reisOnboardingStatus: ReisOnboardingStatus.PENDING,
+        reisId: '302',
+      });
+
+      assert.equal(
+        (await repo.applyFinalStatus(CIF, ReisFinalStatus.CUSTOMER, 286)).outcome,
+        'CUSTOMER_ID_MISMATCH',
+      );
+      const applied = await repo.applyFinalStatus(CIF, ReisFinalStatus.CUSTOMER, 302);
+      assert.equal(applied.outcome, 'APPLIED');
+      assert.equal(applied.kycCase?.finalStatus, ReisFinalStatus.CUSTOMER);
+      assert.equal(applied.kycCase?.reisCustomerId, 302);
+      assert.equal((await repo.findByReisCustomerId(302))?.internalId, c.internalId);
+    });
+
     it('applyFinalStatus: a numeric systemId without leading zeros finds exactly one case', async () => {
       const c = await pendingCase();
       assert.equal(

@@ -123,3 +123,17 @@ export interface FlexcubeUpdateResult {
   /** Safe text only; never customer data. */
   errorMessage?: string;
 }
+
+/**
+ * The REIS customer a callback must name: the one REIS answered for the current revision (reisId, reset when a new
+ * revision is sent), else the one stored from an earlier callback. REIS may answer a resubmission under a new customer
+ * id (UAT1 14/12/2026: 00005863 BLOCKED as 286, resubmitted as 302), so the first callback's id is not kept forever.
+ */
+export function expectedReisCustomerId(
+  current: Pick<KycCase, 'reisId' | 'reisCustomerId'>,
+): number | null {
+  const fromRevision = current.reisId === null ? null : Number(current.reisId);
+  return fromRevision !== null && Number.isSafeInteger(fromRevision) && fromRevision > 0
+    ? fromRevision
+    : current.reisCustomerId;
+}

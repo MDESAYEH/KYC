@@ -53,7 +53,7 @@ REIS ---- POST /customerStatus ---->  Bank Integration API
 | `UPDATE_FAILED` | as APPLIED, but the FLEXCUBE update threw | 200 (PROVISIONAL bank-side) | same, but `flexcube_update_status` = FAILED (+ code, safe message). The REIS decision is **not** lost | called once, not retried automatically |
 | `DUPLICATE` | same final status again | 200 | only `final_status_received_count` grows | not called |
 | `CONFLICT` | CUSTOMER after BLOCKED or BLOCKED after CUSTOMER | 409 | none; original kept; `conflicting_final_status` records the attempt | not called |
-| `CUSTOMER_ID_MISMATCH` | callback `customerId` differs from the stored REIS customer id | 409 | none | not called |
+| `CUSTOMER_ID_MISMATCH` | callback `customerId` differs from the REIS customer of the current revision (`reis_id` of the last answered submission, else the id stored from an earlier callback). REIS may answer a resubmission under a new id (UAT1 14/12/2026: 00005863, 286 then 302); the applied callback's id becomes the stored one | 409 | none | not called |
 | `INCONSISTENT_STATE` | case has no final status but is not `REIS_PENDING` (CLEAN, REJECT, failed, ...) | 409 | none; no override rule exists | not called |
 | `RECONCILIATION_REQUIRED` | case is `DELIVERY_UNCERTAIN` (onboarding outcome unknown) and a CUSTOMER/BLOCKED callback arrives | 409 | none: finalStatus is NOT set; the audit row keeps the incoming status. Distinct from a normal lifecycle conflict | not called; onboarding not retried |
 | `UNKNOWN_CASE` | no case with that `systemId` | 404 | none (no other case is ever touched) | not called |
