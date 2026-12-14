@@ -1,5 +1,10 @@
 # Daily operations
 
+**Start with the daily report** (read only): `cd /opt/KYC && node dist/tools/daily-report.js` (or the file written by
+`deploy/kyc-maintenance.cron` in `/var/log/kyc-reports`). It lists the failed submissions with their reason, PENDING
+older than a day, webhooks not applied, OBDX accounts of CLEAN customers still unauthorized and NAD failures. The
+queries below are the manual equivalents.
+
 Read-only checks for the person who watches the integration (DBeaver on the FLEXCUBE database, schema `OBPPRD`; run one
 statement at a time, without a trailing `;`). Nothing pages anyone yet: these replace an alert.
 
@@ -66,3 +71,17 @@ SELECT s.PROCESS_STATUS, s.REIS_FINAL_STATUS, COUNT(*) AS N
 
 Never repair by hand: no DELETE of staging rows, no manual `REIS_FINAL_STATUS` (CLAUDE.md). The only manual action is
 setting the trigger back to `U` (never sent) or `R` (send again).
+
+## 6. OBDX accounts, NAD, messages
+
+```bash
+journalctl -u kyc.service --since today --no-pager | grep -E "obdx\.(account|nad|notify)\.[a-zA-Z]+" -o | sort | uniq -c
+```
+
+- `obdx.account.authorizeFailed` / `authorizeGaveUp`: FLEXCUBE's code is in the log line (`ST-VALS-100` = the
+  authorizing user is the maker). The account stays unauthorized; a branch user can authorize it.
+- `obdx.nad.failed` / `gaveUp`: `INVALID_DATA:<fields>` (fix the data in FLEXCUBE), `VAL-101:<fields>`, `HTTP_<code>`.
+- `obdx.notify.gaveUp`: the message was not sent (`NO_VALID_PHONE` = no usable mobile number in the KYC).
+
+Repeated failures of the same revision are logged once (warn), then at debug.
+

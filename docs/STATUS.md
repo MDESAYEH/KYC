@@ -1,4 +1,4 @@
-# Status — 12/12/2026
+# Status — 14/12/2026
 
 ## Done on UAT1
 
@@ -11,6 +11,30 @@
   applied to SEQ 1 (`BLOCKED`, `APPLIED`).
 - **Companies with owners** (08/12): three corporate customers with owners sent and `CLEAN`, with the owner systemId
   below.
+
+## Done on UAT1 (14/12/2026)
+
+- **Vneuron fixes verified**: company updates with added / changed owners and a repeated document number go through
+  (00005884 SEQ 6, 00005889 SEQ 4 `CLEAN`).
+- **Callback after a resubmission under a new REIS customer** (00005863: 286 `BLOCKED`, resubmitted as 302): the
+  adapter now checks the callback against the REIS customer of the current revision (deployed); REIS has to resend
+  the webhook for 302.
+- **OBDX**: customers 00005903 / 00005904 `CLEAN` with English names and the agreed defaults; their accounts were
+  **authorized automatically** by the adapter through `AuthorizeIACustAcc` (user `TEST004`; `FCATOP` refused with
+  `ST-VALS-100`).
+- Poller interval 1 s (`FLEXCUBE_POLL_INTERVAL_MS=1000`).
+
+## In the code (14/12/2026)
+
+- **OBDX account authorization** ([obdx-account-authorization.md](obdx-account-authorization.md)): unauthorized new
+  accounts are read from `STTB_RECORD_LOG` (`IADCUSAC`, `NEW`, `U`, account `CHAR_FLD_2`, customer `CHAR_FLD_4`,
+  latest `MOD_NO`), authorized when the customer's latest `SEQ_NO` is `CLEAN`. On on UAT1.
+- **NAD registration** of the authorized accounts (off): national id `STTM_CUST_PERSONAL.P_NATIONAL_ID`, phone
+  `STTM_KYC_RETAIL.MOBILE_TEL_NO`, IBAN and account from `STTM_CUST_ACCOUNT`. Waits for IBAN and the account number
+  format (16 digits, NAD 10-15).
+- **OBDX messages** (off, log channel only) and **daily report** (`npm run report:daily`), **quieter logs** for
+  repeated failures ([obdx-notifications-and-report.md](obdx-notifications-and-report.md)).
+- Local tables `obdx_account`, `obdx_notification` (migrations 7 and 8).
 
 ## In the code (20/11/2026)
 
@@ -61,19 +85,12 @@
 
 ## Still to do
 
-Go-live checklist: [production-readiness.md](production-readiness.md). Daily checks: [operations.md](operations.md).
+Go-live checklist and the IT request list: [production-readiness.md](production-readiness.md). Daily checks:
+[operations.md](operations.md) and `npm run report:daily`.
 
-1. Vneuron (REIS):
-   - allow the same identity document number for one person related to several companies and to an existing
-     customer (error "Identifiants numéro de la pièce d'identité Dupliquer");
-   - fix HTTP 500 when an existing company is updated with added or changed related parties (and the earlier HTTP 400
-     "Not respect relationship entity types" when a related party's relationship changes);
-   - confirm the callback carries `systemId` for customers sent with `FLEXCUBE`;
-   - decision rights for the `reis_integration` account (`aiib_admin` used meanwhile);
-   - clean up the duplicate requests of 08/12 if needed.
-2. Compliance: the REIS decision for CIF `00005822` (SEQ 2), the callback of a revaluation; the account manager list in
-   REIS and in the FLEXCUBE LOV table.
-3. Test document V1.1 (Vneuron): KYC002-KYC009.
-4. Finexta: confirm `R` on amendment and authorization on UAT1, the mandatory fields, and that account opening is
-   refused unless the highest `SEQ_NO` is `CLEAN`.
-5. Production environment: see the checklist.
+1. Vneuron: resend the webhook for REIS customer 302 (CIF 00005863); explain why a resubmitted BLOCKED customer became
+   a new REIS customer; test document V1.1 (KYC002-KYC009); clean up duplicates before the stock import.
+2. OBDX (Sanjeev, Tarek): IBAN on OBDX accounts, NAD account number format, `RESIDENT = Y` for Libyan residents.
+3. Bank: production authorizing user (e.g. `FCATAUT`), SMS gateway and final texts, compliance mail address and relay,
+   compliance approval of the OBDX defaults.
+4. Production environment: see the checklist.
