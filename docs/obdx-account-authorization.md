@@ -68,8 +68,8 @@ id, phone or IBAN). Each pass then registers the `PENDING` ones in NAD (`src/obd
 
 | Field | Required | Rule (from the gateway's 422 VAL-101 answers) | FLEXCUBE source |
 |---|---|---|---|
-| `nationalId` | yes | 12 digits, starts with 1 or 2 | `OBDX_NAD_NATIONAL_ID_COLUMN` (to confirm) |
-| `phoneNumber` | yes | 10 digits, 091 / 092 / 093 / 094 | `OBDX_NAD_PHONE_COLUMN` (default `STTM_CUST_PERSONAL.MOBILE_NUMBER`); 218 / +218 / 00218 / 9.. are converted |
+| `nationalId` | yes | 12 digits, starts with 1 or 2 | `OBDX_NAD_NATIONAL_ID_COLUMN` (to confirm: `STTM_CUSTOMER.UNIQUE_ID_VALUE` is empty for OBDX customers on UAT1) |
+| `phoneNumber` | yes | 10 digits, 091 / 092 / 093 / 094 | `OBDX_NAD_PHONE_COLUMN` (default `STTM_KYC_RETAIL.MOBILE_TEL_NO`, filled by OBDX as 9XXXXXXXX on UAT1); 218 / +218 / 00218 / 9.. are converted |
 | `passportNumber` | no | - | not sent |
 | `account.number` | yes | 10 to 15 digits | `STTM_CUST_ACCOUNT.CUST_AC_NO` (16 digits on UAT1: `OBDX_NAD_ACCOUNT_NUMBER_FORMAT=without-branch` drops the branch code, to confirm with CBL) |
 | `account.name` | yes | text | `STTM_CUST_ACCOUNT.AC_DESC` (to confirm) |

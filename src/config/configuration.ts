@@ -98,9 +98,9 @@ export interface AppConfig {
     apiKey: string | undefined;
     /** HTTP timeout (NAD_TIMEOUT_MS, default 30000). */
     timeoutMs: number;
-    /** TABLE.COLUMN of the national id (OBDX_NAD_NATIONAL_ID_COLUMN): STTM_CUSTOMER.x or STTM_CUST_PERSONAL.x. */
+    /** TABLE.COLUMN of the national id (OBDX_NAD_NATIONAL_ID_COLUMN): STTM_CUSTOMER.x, STTM_KYC_RETAIL.x or STTM_CUST_PERSONAL.x. */
     nationalIdColumn: string | undefined;
-    /** TABLE.COLUMN of the mobile number (OBDX_NAD_PHONE_COLUMN, default STTM_CUST_PERSONAL.MOBILE_NUMBER). */
+    /** TABLE.COLUMN of the mobile number (OBDX_NAD_PHONE_COLUMN, default STTM_KYC_RETAIL.MOBILE_TEL_NO). */
     phoneColumn: string;
     /** full (default) or without-branch (OBDX_NAD_ACCOUNT_NUMBER_FORMAT): NAD accepts 10 to 15 digits. */
     accountNumberFormat: string;
@@ -181,7 +181,7 @@ export function loadConfiguration(env: NodeJS.ProcessEnv = process.env): AppConf
       apiKey: str(env.NAD_API_KEY),
       timeoutMs: atLeast(num(env.NAD_TIMEOUT_MS) ?? 30_000, 1_000),
       nationalIdColumn: str(env.OBDX_NAD_NATIONAL_ID_COLUMN),
-      phoneColumn: str(env.OBDX_NAD_PHONE_COLUMN) ?? 'STTM_CUST_PERSONAL.MOBILE_NUMBER',
+      phoneColumn: str(env.OBDX_NAD_PHONE_COLUMN) ?? 'STTM_KYC_RETAIL.MOBILE_TEL_NO',
       accountNumberFormat: str(env.OBDX_NAD_ACCOUNT_NUMBER_FORMAT) ?? 'full',
       libyansOnly: env.OBDX_NAD_LIBYANS_ONLY !== 'false',
       batchSize: clamp(num(env.OBDX_NAD_BATCH_SIZE) ?? 20, 1, 200),

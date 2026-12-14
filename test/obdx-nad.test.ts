@@ -136,6 +136,7 @@ describe('NAD data query', () => {
   it('reads the configured columns of STTM_CUSTOMER / STTM_CUST_PERSONAL only', () => {
     assert.equal(sourceColumn('sttm_cust_personal.mobile_number', 'X'), 'p.MOBILE_NUMBER');
     assert.equal(sourceColumn('STTM_CUSTOMER.UNIQUE_ID_VALUE', 'X'), 'c.UNIQUE_ID_VALUE');
+    assert.equal(sourceColumn('STTM_KYC_RETAIL.MOBILE_TEL_NO', 'X'), 'k.MOBILE_TEL_NO');
     for (const bad of [
       'STTM_CUST_ACCOUNT.IBAN_AC_NO',
       'MOBILE_NUMBER',
@@ -151,6 +152,16 @@ describe('NAD data query', () => {
       binds.filter((b) => ORACLE_RESERVED_WORDS.has(b)),
       [],
     );
+  });
+
+  it('joins only the tables the settings name (no grant on STTM_CUST_PERSONAL on UAT1)', () => {
+    const kycOnly = nadDataSql('c.UNIQUE_ID_VALUE', 'k.MOBILE_TEL_NO');
+    assert.match(kycOnly, /LEFT JOIN STTM_KYC_RETAIL k ON k\.KYC_REF_NO = cc\.KYC_REF_NO/);
+    assert.match(kycOnly, /LEFT JOIN STTM_CUSTOMER_CUSTOM cc ON cc\.CUSTOMER_NO = a\.CUST_NO/);
+    assert.doesNotMatch(kycOnly, /STTM_CUST_PERSONAL/);
+    const customerOnly = nadDataSql('c.UNIQUE_ID_VALUE', 'c.UNIQUE_ID_NAME');
+    assert.doesNotMatch(customerOnly, /STTM_KYC_RETAIL|STTM_CUST_PERSONAL|STTM_CUSTOMER_CUSTOM/);
+    assert.match(nadDataSql('p.X', 'k.Y'), /LEFT JOIN STTM_CUST_PERSONAL p/);
   });
 
   it('maps one row; none or several = not found', async () => {
@@ -422,7 +433,7 @@ describe('NAD settings', () => {
   it('off by default; on needs OBDX authorization, https URL, key, national id column', () => {
     const off = loadConfiguration({});
     assert.equal(off.nad.enabled, false);
-    assert.equal(off.nad.phoneColumn, 'STTM_CUST_PERSONAL.MOBILE_NUMBER');
+    assert.equal(off.nad.phoneColumn, 'STTM_KYC_RETAIL.MOBILE_TEL_NO');
     assert.equal(off.nad.accountNumberFormat, 'full');
     assert.equal(off.nad.libyansOnly, true);
 
