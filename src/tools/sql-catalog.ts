@@ -7,6 +7,7 @@ import {
   StagingProcessStatus,
   StagingSubmissionRepository,
 } from '../flexcube/staging/staging-submission.repository';
+import { NadDataSource } from '../obdx-auth/nad-data.source';
 import { ObdxAccountSource } from '../obdx-auth/obdx-account.source';
 import { ReisFinalStatus } from '../reis/reis-status';
 
@@ -59,6 +60,8 @@ export interface CatalogOptions {
   keypersonTypeColumn: string;
   /** Include the OBDX account query (needs SELECT on STTM_CUST_ACCOUNT): OBDX_AUTH_ENABLED=true. */
   obdxAuth?: { makerId: string };
+  /** Include the NAD data query (OBDX_NAD_ENABLED=true). */
+  nad?: { nationalIdColumn: string; phoneColumn: string };
 }
 
 export async function collectSqlCatalog(opts: CatalogOptions): Promise<CatalogEntry[]> {
@@ -153,6 +156,10 @@ export async function collectSqlCatalog(opts: CatalogOptions): Promise<CatalogEn
   if (opts.obdxAuth) {
     const obdx = new ObdxAccountSource(rec, opts.stagingTable, opts.obdxAuth.makerId);
     await step('obdx.findPending', () => obdx.findPending(1));
+  }
+  if (opts.nad) {
+    const nad = new NadDataSource(rec, opts.nad.nationalIdColumn, opts.nad.phoneColumn);
+    await step('nad.load', () => nad.load('001', 'CATALOG', 'CATALOG'));
   }
   return rec.entries;
 }

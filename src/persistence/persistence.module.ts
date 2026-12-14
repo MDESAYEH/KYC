@@ -6,6 +6,8 @@ import { REFERENCE_MAPPING_REPOSITORY } from '../mapping/mapping.interfaces';
 import { buildDataSourceOptions } from './database.config';
 import { DATABASE_HEALTH_CHECK, TypeOrmDatabaseHealthCheck } from './database-health';
 import { KYC_CASE_REPOSITORY } from './persistence.interfaces';
+import { OBDX_ACCOUNT_REPOSITORY } from './obdx-account';
+import { TypeOrmObdxAccountRepository } from './typeorm-obdx-account.repository';
 import { TypeOrmKycCaseRepository } from './typeorm-kyc-case.repository';
 import { TypeOrmWebhookEventRepository } from './typeorm-webhook-event.repository';
 import { WEBHOOK_EVENT_REPOSITORY } from './webhook-event';
@@ -30,16 +32,19 @@ import { TypeOrmReferenceMappingRepository } from './typeorm-reference-mapping.r
     TypeOrmKycCaseRepository,
     TypeOrmReferenceMappingRepository,
     TypeOrmWebhookEventRepository,
+    TypeOrmObdxAccountRepository,
     TypeOrmDatabaseHealthCheck,
     { provide: DATABASE_HEALTH_CHECK, useExisting: TypeOrmDatabaseHealthCheck },
     { provide: WEBHOOK_EVENT_REPOSITORY, useExisting: TypeOrmWebhookEventRepository },
     { provide: KYC_CASE_REPOSITORY, useExisting: TypeOrmKycCaseRepository },
+    { provide: OBDX_ACCOUNT_REPOSITORY, useExisting: TypeOrmObdxAccountRepository },
     { provide: REFERENCE_MAPPING_REPOSITORY, useExisting: TypeOrmReferenceMappingRepository },
   ],
   exports: [
     KYC_CASE_REPOSITORY,
     REFERENCE_MAPPING_REPOSITORY,
     WEBHOOK_EVENT_REPOSITORY,
+    OBDX_ACCOUNT_REPOSITORY,
     DATABASE_HEALTH_CHECK,
   ],
 })

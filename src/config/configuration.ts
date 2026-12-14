@@ -86,6 +86,32 @@ export interface AppConfig {
     /** Wait before another call after a failure (OBDX_AUTH_RETRY_DELAY_MS, default 300000). */
     retryDelayMs: number;
   };
+  /**
+   * Registration in NAD (CBL National Alias Directory) of the accounts the adapter authorized. Off unless
+   * OBDX_NAD_ENABLED=true; needs OBDX_AUTH_ENABLED=true.
+   */
+  nad: {
+    enabled: boolean;
+    /** Gateway base URL (NAD_BASE_URL), e.g. https://naduat.aiib.ly */
+    baseUrl: string | undefined;
+    /** Sent as X-API-Key (NAD_API_KEY). Secret. */
+    apiKey: string | undefined;
+    /** HTTP timeout (NAD_TIMEOUT_MS, default 30000). */
+    timeoutMs: number;
+    /** TABLE.COLUMN of the national id (OBDX_NAD_NATIONAL_ID_COLUMN): STTM_CUSTOMER.x or STTM_CUST_PERSONAL.x. */
+    nationalIdColumn: string | undefined;
+    /** TABLE.COLUMN of the mobile number (OBDX_NAD_PHONE_COLUMN, default STTM_CUST_PERSONAL.MOBILE_NUMBER). */
+    phoneColumn: string;
+    /** full (default) or without-branch (OBDX_NAD_ACCOUNT_NUMBER_FORMAT): NAD accepts 10 to 15 digits. */
+    accountNumberFormat: string;
+    /** Only Libyan customers (OBDX_NAD_LIBYANS_ONLY, default true). */
+    libyansOnly: boolean;
+    batchSize: number;
+    /** Attempts per account before it is left to an operator (OBDX_NAD_MAX_ATTEMPTS, default 5). */
+    maxAttempts: number;
+    /** Wait after a failure (OBDX_NAD_RETRY_DELAY_MS, default 300000). */
+    retryDelayMs: number;
+  };
   /** Production DB is TBD. sqlite (local dev/test only) is the only supported type for now. */
   database: { type: string; sqlitePath: string | undefined };
 }
@@ -148,6 +174,19 @@ export function loadConfiguration(env: NodeJS.ProcessEnv = process.env): AppConf
       timeoutMs: atLeast(num(env.OBDX_AUTH_TIMEOUT_MS) ?? 30_000, 1_000),
       maxAttempts: atLeast(num(env.OBDX_AUTH_MAX_ATTEMPTS) ?? 3, 1),
       retryDelayMs: atLeast(num(env.OBDX_AUTH_RETRY_DELAY_MS) ?? 300_000, 1_000),
+    },
+    nad: {
+      enabled: env.OBDX_NAD_ENABLED === 'true',
+      baseUrl: str(env.NAD_BASE_URL),
+      apiKey: str(env.NAD_API_KEY),
+      timeoutMs: atLeast(num(env.NAD_TIMEOUT_MS) ?? 30_000, 1_000),
+      nationalIdColumn: str(env.OBDX_NAD_NATIONAL_ID_COLUMN),
+      phoneColumn: str(env.OBDX_NAD_PHONE_COLUMN) ?? 'STTM_CUST_PERSONAL.MOBILE_NUMBER',
+      accountNumberFormat: str(env.OBDX_NAD_ACCOUNT_NUMBER_FORMAT) ?? 'full',
+      libyansOnly: env.OBDX_NAD_LIBYANS_ONLY !== 'false',
+      batchSize: clamp(num(env.OBDX_NAD_BATCH_SIZE) ?? 20, 1, 200),
+      maxAttempts: atLeast(num(env.OBDX_NAD_MAX_ATTEMPTS) ?? 5, 1),
+      retryDelayMs: atLeast(num(env.OBDX_NAD_RETRY_DELAY_MS) ?? 300_000, 1_000),
     },
     database: {
       type: env.DB_TYPE ?? 'sqlite',

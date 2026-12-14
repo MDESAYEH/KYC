@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { beforeEach, describe, it } from 'node:test';
 import { logs } from './support/logs';
+import { InMemoryObdxAccounts } from './support/in-memory-obdx-accounts';
 import { loadConfiguration } from '../src/config/configuration';
 import { SqlBinds, SqlRow } from '../src/flexcube/staging/flexcube-staging';
 import { extractBindNames, ORACLE_RESERVED_WORDS } from '../src/flexcube/staging/sql-binds';
@@ -238,12 +239,15 @@ describe('ObdxAccountAuthService', () => {
     maxAttempts: 2,
     retryDelayMs: 1000,
   };
-  const service = () => new ObdxAccountAuthService(accounts as never, client, options, () => now);
+  let registry: InMemoryObdxAccounts;
+  const service = () =>
+    new ObdxAccountAuthService(accounts as never, client, options, registry, null, () => now);
 
   beforeEach(() => {
     logs.clear();
     accounts = new FakeAccounts();
     client = new FakeClient();
+    registry = new InMemoryObdxAccounts();
     now = 0;
   });
 
@@ -255,6 +259,8 @@ describe('ObdxAccountAuthService', () => {
     assert.equal(client.requests[0].account, 'ACC1');
     assert.equal(client.requests[0].modNo, 1);
     assert.equal(logs.of('obdx.account.authorized').length, 1);
+    assert.equal(registry.rows.get('001/ACC1')?.nadStatus, 'PENDING', 'recorded for NAD');
+    assert.equal(registry.rows.get('001/ACC1')?.customerNo, '00005903');
   });
 
   it('a failure waits retryDelayMs, then gives up after maxAttempts', async () => {
@@ -298,7 +304,10 @@ describe('OBDX authorization settings', () => {
     assert.equal(off.obdxAuth.enabled, false);
     assert.equal(off.obdxAuth.source, 'FCAT');
     assert.equal(off.obdxAuth.makerId, 'FCATOP');
-    assert.equal(createObdxAccountAuth(null, off.obdxAuth, STAGING), null);
+    assert.equal(
+      createObdxAccountAuth(null, off.obdxAuth, STAGING, new InMemoryObdxAccounts()),
+      null,
+    );
 
     const on = loadConfiguration({
       OBDX_AUTH_ENABLED: 'true',
@@ -310,14 +319,23 @@ describe('OBDX authorization settings', () => {
       problems.every((p) => !p.includes('fcatop')),
       'names variables, never values',
     );
-    assert.throws(() => createObdxAccountAuth(null, on, STAGING), ObdxAuthConfigError);
+    assert.throws(
+      () => createObdxAccountAuth(null, on, STAGING, new InMemoryObdxAccounts()),
+      ObdxAuthConfigError,
+    );
     const db = { execute: async () => ({ rowsAffected: 0 }), query: async () => [] };
-    assert.throws(() => createObdxAccountAuth(db, on, STAGING), ObdxAuthConfigError);
+    assert.throws(
+      () => createObdxAccountAuth(db, on, STAGING, new InMemoryObdxAccounts()),
+      ObdxAuthConfigError,
+    );
     const good = loadConfiguration({
       OBDX_AUTH_ENABLED: 'true',
       OBDX_AUTH_SERVICE_URL: 'http://10.0.0.1:9005/FCUBSIAService/FCUBSIAService',
       OBDX_AUTH_USER_ID: 'KYCCHECKER',
     }).obdxAuth;
-    assert.ok(createObdxAccountAuth(db, good, STAGING) instanceof ObdxAccountAuthService);
+    assert.ok(
+      createObdxAccountAuth(db, good, STAGING, new InMemoryObdxAccounts()) instanceof
+        ObdxAccountAuthService,
+    );
   });
 });

@@ -45,3 +45,51 @@ npm run check:oracle-sql   # with OBDX_AUTH_ENABLED=true the account query is pa
 
 See `.env.example` (`OBDX_AUTH_*`). Contract read from the UAT1 WSDL / XSD on 14/12/2026:
 `http://10.250.31.1:9005/FCUBSIAService/FCUBSIAService?wsdl`.
+
+## Open before turning it on (14/12/2026)
+
+- **Source of unauthorized accounts.** Finexta (Abhilash, 14/12): an account OBDX opened and nobody authorized is
+  in `STTB_RECORD_LOG` only (`FUNCTION_ID = 'IADCUSAC'`, `MAKER_ID = 'FCATOP'`, `AUTH_STAT = 'U'`, account in
+  `CHAR_FLD_2`, branch in `BRANCH_CODE`), not in `STTM_CUST_ACCOUNT`. `obdx-account.source.ts` still reads
+  `STTM_CUST_ACCOUNT`: it changes once Finexta names the column of `STTB_RECORD_LOG` that holds the customer number
+  and the exact `KEY_ID` format (the latest record per account: `MAX(MOD_NO)` per `KEY_ID`).
+- **Authorizing user.** FCATOP itself, or the checker user Issa creates. The settings refuse a checker equal to the
+  maker until this is confirmed.
+
+# NAD registration of the authorized accounts
+
+Off by default (`OBDX_NAD_ENABLED`, needs `OBDX_AUTH_ENABLED`). Every account the adapter authorizes is recorded in
+the local table `obdx_account` (migration 1790000000007; identifiers and technical outcomes only, never the national
+id, phone or IBAN). Each pass then registers the `PENDING` ones in NAD (`src/obdx-auth/obdx-nad.service.ts`).
+
+## Contract (read from the UAT gateway, 14/12/2026)
+
+`POST {NAD_BASE_URL}/api/v1/individuals/enroll`, header `X-API-Key`, JSON:
+
+| Field | Required | Rule (from the gateway's 422 VAL-101 answers) | FLEXCUBE source |
+|---|---|---|---|
+| `nationalId` | yes | 12 digits, starts with 1 or 2 | `OBDX_NAD_NATIONAL_ID_COLUMN` (to confirm) |
+| `phoneNumber` | yes | 10 digits, 091 / 092 / 093 / 094 | `OBDX_NAD_PHONE_COLUMN` (default `STTM_CUST_PERSONAL.MOBILE_NUMBER`); 218 / +218 / 00218 / 9.. are converted |
+| `passportNumber` | no | - | not sent |
+| `account.number` | yes | 10 to 15 digits | `STTM_CUST_ACCOUNT.CUST_AC_NO` (16 digits on UAT1: `OBDX_NAD_ACCOUNT_NUMBER_FORMAT=without-branch` drops the branch code, to confirm with CBL) |
+| `account.name` | yes | text | `STTM_CUST_ACCOUNT.AC_DESC` (to confirm) |
+| `account.iban` | yes | starts with LY | `STTM_CUST_ACCOUNT.IBAN_AC_NO` (IBAN Required on OBDX accounts) |
+| `account.currency` | no | - | `STTM_CUST_ACCOUNT.CCY` |
+
+## Outcomes
+
+| Answer | `nad_status` | Next |
+|---|---|---|
+| 2xx | `ENROLLED` | done (SMS step later) |
+| 409 (NAD-001) | `ALREADY_ENROLLED` | done |
+| customer not Libyan (`STTM_CUSTOMER.NATIONALITY`) with `OBDX_NAD_LIBYANS_ONLY=true` | `NOT_ELIGIBLE` | nothing sent |
+| a value breaks the rules above | `PENDING`, error `INVALID_DATA:<fields>` | read again after the delay (a correction is picked up) |
+| 422 / 400, 401 / 403, 5xx, network | `PENDING`, error = code (+ field names) | retried after `OBDX_NAD_RETRY_DELAY_MS` |
+| attempts exhausted | `GAVE_UP` | operator |
+
+Logs: `obdx.nad.enrolled`, `obdx.nad.alreadyEnrolled`, `obdx.nad.notEligible`, `obdx.nad.failed`, `obdx.nad.gaveUp`
+(branch, account, customer number, error code; never the national id, phone or IBAN).
+
+## Deploy
+
+The table needs the migration: `npm run migration:run` (after `npm run build`), then restart.

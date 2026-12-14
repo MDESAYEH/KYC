@@ -1,3 +1,5 @@
+import { ObdxAccountEntity } from './entities/obdx-account.entity';
+import { ObdxAccount1790000000007 } from './migrations/1790000000007-ObdxAccount';
 import { DataSourceOptions } from 'typeorm';
 import { AppConfig } from '../config/configuration';
 import { KycCaseEntity } from './entities/kyc-case.entity';
@@ -12,7 +14,12 @@ import { RevisionCount1790000000005 } from './migrations/1790000000005-RevisionC
 import { SentSeqNo1790000000006 } from './migrations/1790000000006-SentSeqNo';
 import { UnsupportedDatabaseError } from './persistence.errors';
 
-export const ENTITIES = [KycCaseEntity, ReferenceMappingEntity, WebhookEventEntity];
+export const ENTITIES = [
+  KycCaseEntity,
+  ReferenceMappingEntity,
+  WebhookEventEntity,
+  ObdxAccountEntity,
+];
 export const MIGRATIONS = [
   InitialSchema1790000000000,
   AddReisResponseText1790000000001,
@@ -21,6 +28,7 @@ export const MIGRATIONS = [
   SubmissionSeqNo1790000000004,
   RevisionCount1790000000005,
   SentSeqNo1790000000006,
+  ObdxAccount1790000000007,
 ];
 
 /**

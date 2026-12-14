@@ -1,8 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { Logger } from '@nestjs/common';
 import { oraCode } from '../flexcube/oracle-error';
+import { IObdxAccountRepository } from '../persistence/obdx-account';
 import { FcubsIaTransportError, IFcubsIaClient } from './fcubs-ia.client';
 import { ObdxAccountSource, PendingObdxAccount } from './obdx-account.source';
+import { NadPassResult, ObdxNadService } from './obdx-nad.service';
 
 export interface ObdxAccountAuthOptions {
   source: string;
@@ -23,6 +25,8 @@ export interface ObdxAuthPassResult {
   authorized: number;
   failed: number;
   skipped: number;
+  /** NAD step of the same pass, when OBDX_NAD_ENABLED */
+  nad?: NadPassResult;
 }
 
 /**
@@ -39,6 +43,9 @@ export class ObdxAccountAuthService {
     private readonly accounts: ObdxAccountSource,
     private readonly client: IFcubsIaClient,
     private readonly options: ObdxAccountAuthOptions,
+    /** Every account authorized here is recorded for the follow-up steps (NAD, SMS). */
+    private readonly registry: IObdxAccountRepository,
+    private readonly nad: ObdxNadService | null = null,
     private readonly now: () => number = Date.now,
   ) {}
 
@@ -62,6 +69,7 @@ export class ObdxAccountAuthService {
     }
     // an account no longer listed was authorized (here or by a branch), closed or changed: forget it
     for (const key of [...this.failures.keys()]) if (!seen.has(key)) this.failures.delete(key);
+    if (this.nad) result.nad = await this.nad.runOnce();
     return result;
   }
 
@@ -87,6 +95,7 @@ export class ObdxAccountAuthService {
       if (answer.status === 'SUCCESS') {
         this.failures.delete(key);
         this.logger.log({ event: 'obdx.account.authorized', ...ids });
+        await this.record(account);
         return true;
       }
       this.recordFailure(key, {
@@ -103,6 +112,21 @@ export class ObdxAccountAuthService {
       });
     }
     return false;
+  }
+
+  /** A failed write here only delays NAD: the authorization itself is done and logged. */
+  private async record(account: PendingObdxAccount): Promise<void> {
+    try {
+      await this.registry.recordAuthorized(account, new Date(this.now()));
+    } catch (error) {
+      this.logger.error({
+        event: 'obdx.account.recordFailed',
+        branch: account.branch,
+        account: account.account,
+        customerNo: account.customerNo,
+        error: oraCode(error),
+      });
+    }
   }
 
   private recordFailure(key: string, detail: Record<string, unknown>): void {
