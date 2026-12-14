@@ -31,9 +31,6 @@ export function obdxAuthConfigProblems(config: AppConfig['obdxAuth']): string[] 
     problems.push('OBDX_AUTH_SERVICE_URL must be the FCUBSIAService http(s) URL');
   }
   if (!config.userId) problems.push('OBDX_AUTH_USER_ID (the FLEXCUBE checker user) is required');
-  if (config.userId && config.userId.toUpperCase() === config.makerId.toUpperCase()) {
-    problems.push('OBDX_AUTH_USER_ID must differ from OBDX_AUTH_MAKER_ID (maker and checker)');
-  }
   return problems;
 }
 

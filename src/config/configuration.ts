@@ -69,7 +69,7 @@ export interface AppConfig {
     serviceUrl: string | undefined;
     /** FCUBS_HEADER/SOURCE (OBDX_AUTH_SOURCE, default FCAT). */
     source: string;
-    /** FLEXCUBE checker user that authorizes (OBDX_AUTH_USER_ID). Never the maker. */
+    /** FLEXCUBE user that authorizes (OBDX_AUTH_USER_ID): FCATOP, the OBDX maker itself (bank, 14/12/2026). */
     userId: string | undefined;
     /** FCUBS_HEADER/ENTITY (OBDX_AUTH_ENTITY), optional. */
     entity: string | undefined;

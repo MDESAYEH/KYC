@@ -3,7 +3,8 @@
 Status: implemented, **off by default** (`OBDX_AUTH_ENABLED`). Turn it on once:
 
 - the FLEXCUBE user of the adapter has `SELECT` on `STTB_RECORD_LOG` and `STTM_CUST_ACCOUNT` (Tarek, granted 14/12);
-- a FLEXCUBE checker user exists for the adapter, different from the maker `FCATOP` (Issa);
+- `OBDX_AUTH_USER_ID=FCATOP`: the bank chose the OBDX maker itself as the authorizing user (Tarek, 14/12/2026;
+  FLEXCUBE already records FCATOP as `FIRST_CHECKER_ID` of OBDX accounts);
 
 ## Flow
 
@@ -53,8 +54,7 @@ See `.env.example` (`OBDX_AUTH_*`). Contract read from the UAT1 WSDL / XSD on 14
   `MAKER_ID = 'FCATOP'`, `AUTH_STAT = 'U'`, account in `CHAR_FLD_2`, customer in `CHAR_FLD_4`. The source reads it,
   latest record per account (`MAX(MOD_NO)` per `KEY_ID`). After authorization the account is in `STTM_CUST_ACCOUNT`
   (the NAD step reads it there).
-- **Authorizing user.** FCATOP itself, or the checker user Issa creates. The settings refuse a checker equal to the
-  maker until this is confirmed.
+- **Authorizing user: FCATOP** (Tarek, 14/12/2026).
 
 # NAD registration of the authorized accounts
 

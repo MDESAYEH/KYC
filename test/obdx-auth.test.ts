@@ -310,7 +310,7 @@ describe('ObdxAccountAuthService', () => {
 });
 
 describe('OBDX authorization settings', () => {
-  it('off by default; when on, the URL and a checker different from the maker are required', () => {
+  it('off by default; when on, the URL and the authorizing user are required (FCATOP allowed)', () => {
     const off = loadConfiguration({});
     assert.equal(off.obdxAuth.enabled, false);
     assert.equal(off.obdxAuth.source, 'FCAT');
@@ -322,12 +322,12 @@ describe('OBDX authorization settings', () => {
 
     const on = loadConfiguration({
       OBDX_AUTH_ENABLED: 'true',
-      OBDX_AUTH_USER_ID: 'fcatop',
+      OBDX_AUTH_SERVICE_URL: 'not-a-url',
     }).obdxAuth;
     const problems = obdxAuthConfigProblems(on);
-    assert.equal(problems.length, 2);
+    assert.equal(problems.length, 2, 'URL and user');
     assert.ok(
-      problems.every((p) => !p.includes('fcatop')),
+      problems.every((p) => !p.includes('not-a-url')),
       'names variables, never values',
     );
     assert.throws(
@@ -342,8 +342,13 @@ describe('OBDX authorization settings', () => {
     const good = loadConfiguration({
       OBDX_AUTH_ENABLED: 'true',
       OBDX_AUTH_SERVICE_URL: 'http://10.0.0.1:9005/FCUBSIAService/FCUBSIAService',
-      OBDX_AUTH_USER_ID: 'KYCCHECKER',
+      OBDX_AUTH_USER_ID: 'FCATOP',
     }).obdxAuth;
+    assert.deepEqual(
+      obdxAuthConfigProblems(good),
+      [],
+      'the maker FCATOP may authorize (bank, 14/12)',
+    );
     assert.ok(
       createObdxAccountAuth(db, good, STAGING, new InMemoryObdxAccounts()) instanceof
         ObdxAccountAuthService,

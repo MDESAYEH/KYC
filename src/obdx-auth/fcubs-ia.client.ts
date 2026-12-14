@@ -13,7 +13,8 @@ const SOAP_ENV = 'http://schemas.xmlsoap.org/soap/envelope/';
 export interface AuthorizeAccountRequest {
   /** FCUBS_HEADER/SOURCE: the external system declared in FLEXCUBE (FCAT). */
   source: string;
-  /** FCUBS_HEADER/USERID: the FLEXCUBE user that authorizes (checker), never the maker. */
+  /** FCUBS_HEADER/USERID: the FLEXCUBE user that authorizes. The bank chose FCATOP, the OBDX maker
+   * itself (Tarek, 14/12/2026): FLEXCUBE already lets FCATOP authorize OBDX records (FIRST_CHECKER_ID). */
   userId: string;
   /** FCUBS_HEADER/ENTITY, when the installation needs it. */
   entity?: string;
