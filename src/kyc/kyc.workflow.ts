@@ -76,9 +76,14 @@ interface Prepared {
  * - Validation / mapping errors happen before REIS is called.
  * - Logs carry the KYC reference, codes and statuses; never names, payloads or REIS free text.
  */
+/** Revisions whose last failure is remembered, to log a failure that repeats unchanged only once. */
+const MAX_REMEMBERED_FAILURES = 5000;
+
 export class KycWorkflow implements IKycWorkflow {
   private readonly logger = new Logger(KycWorkflow.name);
   private readonly finalStatus: FlexcubeFinalStatusNotifier;
+  /** `<kycRefNo>#<seqNo>` -> `<code>|<detail>` of its last logged failure */
+  private readonly lastFailure = new Map<string, string>();
 
   constructor(
     private readonly mapper: IFlexcubeToCanonicalMapper,
@@ -370,8 +375,21 @@ export class KycWorkflow implements IKycWorkflow {
           break;
       }
     }
-    this.logger.warn({
+    // A revision rechecked every minute with the same bad data fails the same way: logged once (warn), then at
+    // debug until the failure changes, so the log shows each problem once.
+    const key = saved ? `${saved.kycRefNo}#${saved.seqNo}` : null;
+    const signature = `${c.code}|${c.message}`;
+    const repeated = key !== null && this.lastFailure.get(key) === signature;
+    if (key !== null && !repeated) {
+      this.lastFailure.delete(key);
+      this.lastFailure.set(key, signature);
+      if (this.lastFailure.size > MAX_REMEMBERED_FAILURES) {
+        this.lastFailure.delete(this.lastFailure.keys().next().value as string);
+      }
+    }
+    this.logger[repeated ? 'debug' : 'warn']({
       event: 'kyc.submission.failed',
+      repeated,
       kycRefNo: saved?.kycRefNo,
       seqNo: saved?.seqNo,
       internalId: saved?.internalId,

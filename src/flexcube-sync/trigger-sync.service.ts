@@ -149,6 +149,15 @@ const errorCode = (error: unknown): string => {
 export class TriggerSyncService {
   private readonly logger = new Logger(TriggerSyncService.name);
   private readonly now: () => number;
+  /** `<kycRefNo>#<seqNo>` of revisions whose recheck already failed and was logged */
+  private readonly failedRechecks = new Set<string>();
+
+  private rememberFailedRecheck(key: string): void {
+    this.failedRechecks.add(key);
+    if (this.failedRechecks.size > 5000) {
+      this.failedRechecks.delete(this.failedRechecks.values().next().value as string);
+    }
+  }
 
   constructor(
     private readonly triggers: CustomerTriggerSource,
@@ -188,10 +197,17 @@ export class TriggerSyncService {
     summary.found = work.length;
 
     let technical = 0;
+    let reported = 0;
     for (const item of work) {
       if (technical >= MAX_TECHNICAL_FAILURES) break;
       const result = await this.processOne(item, runId);
-      this.logger.log({
+      const key = `${item.kycRefNo}#${item.seqNo}`;
+      // a recheck that fails again (data still wrong) was reported the first time: debug from then on
+      const quiet = item.recheck && result.outcome === 'failed' && this.failedRechecks.has(key);
+      if (item.recheck && result.outcome === 'failed') this.rememberFailedRecheck(key);
+      else this.failedRechecks.delete(key);
+      if (!quiet) reported++;
+      this.logger[quiet ? 'debug' : 'log']({
         event: 'flexcube.trigger.item',
         runId,
         kycRefNo: item.kycRefNo,
@@ -204,7 +220,13 @@ export class TriggerSyncService {
       summary[result.outcome]++;
       technical = result.technical ? technical + 1 : 0;
     }
-    if (summary.found > 0) this.logger.log({ event: 'flexcube.trigger.run', runId, ...summary });
+    if (summary.found > 0) {
+      this.logger[reported > 0 ? 'log' : 'debug']({
+        event: 'flexcube.trigger.run',
+        runId,
+        ...summary,
+      });
+    }
     return summary;
   }
 

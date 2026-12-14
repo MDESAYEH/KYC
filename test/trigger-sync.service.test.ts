@@ -677,6 +677,28 @@ describe('TriggerSyncService: rechecks (staging E, trigger E)', () => {
     });
   }
 
+  it('a recheck that keeps failing the same way is logged once, then at debug', async () => {
+    const s = setup();
+    failedEarlier(s, { response: { error: 'MISSING_REQUIRED_FIELD', stage: 'VALIDATION' } });
+    for (let i = 0; i < 3; i++) {
+      s.workflow.willReturn(failed(VALIDATION_FAILED, 'MISSING_REQUIRED_FIELD', 'VALIDATION'));
+    }
+    logs.clear();
+    for (let i = 0; i < 3; i++) await s.service.runOnce();
+    const levels = (event: string) =>
+      logs
+        .all()
+        .filter((e) => (e.message as { event?: string })?.event === event)
+        .map((e) => e.level);
+    assert.deepEqual(levels('flexcube.trigger.item'), ['log', 'debug', 'debug']);
+    assert.deepEqual(levels('flexcube.trigger.run'), ['log', 'debug', 'debug']);
+
+    // corrected data: reported again
+    s.workflow.willReturn(onboarded(ReisOnboardingStatus.CLEAN));
+    assert.deepEqual(await s.service.runOnce(), summary({ found: 1, sent: 1 }));
+    assert.equal(levels('flexcube.trigger.item').at(-1), 'log');
+  });
+
   it('sends a validation failure again once the data is valid (reclaim, pick E -> P, S)', async () => {
     const s = setup();
     failedEarlier(s, { response: { error: 'MISSING_REQUIRED_FIELD', stage: 'VALIDATION' } });

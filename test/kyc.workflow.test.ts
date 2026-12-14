@@ -477,6 +477,26 @@ describe('KycWorkflow.submit: validation before REIS', () => {
     assert.deepEqual(logs.of('kyc.submission.failed')[0].persistedStatus, 'VALIDATION_FAILED');
   });
 
+  it('the same failure of the same revision is logged once (warn), then at debug; a new failure is logged again', async () => {
+    const s = setup();
+    logs.clear();
+    await s.workflow.submit(request(withoutBirthDate), { seqNo: 5 });
+    await s.workflow.submit(request(withoutBirthDate), { seqNo: 5 });
+    await s.workflow.submit(request(withoutBirthDate), { seqNo: 5 });
+    const levels = () =>
+      logs
+        .all()
+        .filter((e) => (e.message as { event?: string })?.event === 'kyc.submission.failed')
+        .map((e) => [e.level, (e.message as { repeated?: boolean }).repeated]);
+    assert.deepEqual(levels(), [
+      ['warn', false],
+      ['debug', true],
+      ['debug', true],
+    ]);
+    await s.workflow.submit(request(withoutBirthDate), { seqNo: 6 });
+    assert.deepEqual(levels().at(-1), ['warn', false], 'another revision');
+  });
+
   it('corrected data of the same revision (SEQ_NO > 1) is a retry of that case: one revision, callback applied', async () => {
     const s = setup();
     failed(await s.workflow.submit(request(withoutBirthDate), { seqNo: 4 }));
