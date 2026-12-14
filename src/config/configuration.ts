@@ -59,6 +59,33 @@ export interface AppConfig {
     /** Write STTM_CUSTOMER_CUSTOM.SCAN_TIME at each send (FLEXCUBE_SCAN_TIME_ENABLED=true; needs the column). */
     scanTimeEnabled: boolean;
   };
+  /**
+   * Authorization of the accounts OBDX opens, once REIS cleared the customer (FCUBSIAService AuthorizeIACustAcc).
+   * Off unless OBDX_AUTH_ENABLED=true; needs SELECT on STTM_CUST_ACCOUNT and a checker user in FLEXCUBE.
+   */
+  obdxAuth: {
+    enabled: boolean;
+    /** FCUBSIAService endpoint (OBDX_AUTH_SERVICE_URL), e.g. http://host:9005/FCUBSIAService/FCUBSIAService. */
+    serviceUrl: string | undefined;
+    /** FCUBS_HEADER/SOURCE (OBDX_AUTH_SOURCE, default FCAT). */
+    source: string;
+    /** FLEXCUBE checker user that authorizes (OBDX_AUTH_USER_ID). Never the maker. */
+    userId: string | undefined;
+    /** FCUBS_HEADER/ENTITY (OBDX_AUTH_ENTITY), optional. */
+    entity: string | undefined;
+    /** MAKER_ID of the accounts OBDX opens (OBDX_AUTH_MAKER_ID, default FCATOP). */
+    makerId: string;
+    /** Pause between two passes (OBDX_AUTH_INTERVAL_MS, minimum 1000, default 10000). */
+    intervalMs: number;
+    /** Accounts per pass (OBDX_AUTH_BATCH_SIZE, 1..200, default 20). */
+    batchSize: number;
+    /** HTTP timeout of one call (OBDX_AUTH_TIMEOUT_MS, default 30000). */
+    timeoutMs: number;
+    /** Failed calls per account revision before it is left to a branch user (OBDX_AUTH_MAX_ATTEMPTS, default 3). */
+    maxAttempts: number;
+    /** Wait before another call after a failure (OBDX_AUTH_RETRY_DELAY_MS, default 300000). */
+    retryDelayMs: number;
+  };
   /** Production DB is TBD. sqlite (local dev/test only) is the only supported type for now. */
   database: { type: string; sqlitePath: string | undefined };
 }
@@ -108,6 +135,19 @@ export function loadConfiguration(env: NodeJS.ProcessEnv = process.env): AppConf
         .filter(Boolean),
       syncRevalueMinGapMs: atLeast(num(env.FLEXCUBE_SYNC_REVALUE_MIN_GAP_MS) ?? 300_000, 0),
       scanTimeEnabled: env.FLEXCUBE_SCAN_TIME_ENABLED === 'true',
+    },
+    obdxAuth: {
+      enabled: env.OBDX_AUTH_ENABLED === 'true',
+      serviceUrl: str(env.OBDX_AUTH_SERVICE_URL),
+      source: str(env.OBDX_AUTH_SOURCE) ?? 'FCAT',
+      userId: str(env.OBDX_AUTH_USER_ID),
+      entity: str(env.OBDX_AUTH_ENTITY),
+      makerId: str(env.OBDX_AUTH_MAKER_ID) ?? 'FCATOP',
+      intervalMs: atLeast(num(env.OBDX_AUTH_INTERVAL_MS) ?? 10_000, 1_000),
+      batchSize: clamp(num(env.OBDX_AUTH_BATCH_SIZE) ?? 20, 1, 200),
+      timeoutMs: atLeast(num(env.OBDX_AUTH_TIMEOUT_MS) ?? 30_000, 1_000),
+      maxAttempts: atLeast(num(env.OBDX_AUTH_MAX_ATTEMPTS) ?? 3, 1),
+      retryDelayMs: atLeast(num(env.OBDX_AUTH_RETRY_DELAY_MS) ?? 300_000, 1_000),
     },
     database: {
       type: env.DB_TYPE ?? 'sqlite',

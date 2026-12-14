@@ -7,6 +7,7 @@ import {
   StagingProcessStatus,
   StagingSubmissionRepository,
 } from '../flexcube/staging/staging-submission.repository';
+import { ObdxAccountSource } from '../obdx-auth/obdx-account.source';
 import { ReisFinalStatus } from '../reis/reis-status';
 
 /**
@@ -56,6 +57,8 @@ export interface CatalogOptions {
   stagingTable: string;
   inProgressStatus: string;
   keypersonTypeColumn: string;
+  /** Include the OBDX account query (needs SELECT on STTM_CUST_ACCOUNT): OBDX_AUTH_ENABLED=true. */
+  obdxAuth?: { makerId: string };
 }
 
 export async function collectSqlCatalog(opts: CatalogOptions): Promise<CatalogEntry[]> {
@@ -147,5 +150,9 @@ export async function collectSqlCatalog(opts: CatalogOptions): Promise<CatalogEn
       idempotencyKey: 'catalog',
     }),
   );
+  if (opts.obdxAuth) {
+    const obdx = new ObdxAccountSource(rec, opts.stagingTable, opts.obdxAuth.makerId);
+    await step('obdx.findPending', () => obdx.findPending(1));
+  }
   return rec.entries;
 }

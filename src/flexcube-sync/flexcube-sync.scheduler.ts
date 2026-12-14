@@ -16,11 +16,13 @@ export class FlexcubeSyncScheduler implements OnApplicationBootstrap, OnModuleDe
   constructor(
     private readonly sync: PollingPass | null,
     private readonly intervalMs: number,
+    /** Log event prefix: <name>.started / <name>.failed. */
+    private readonly name = 'flexcube.sync',
   ) {}
 
   onApplicationBootstrap(): void {
     if (!this.sync) return;
-    this.logger.log({ event: 'flexcube.sync.started', intervalMs: this.intervalMs });
+    this.logger.log({ event: `${this.name}.started`, intervalMs: this.intervalMs });
     this.schedule();
   }
 
@@ -39,7 +41,7 @@ export class FlexcubeSyncScheduler implements OnApplicationBootstrap, OnModuleDe
     try {
       await this.sync?.runOnce();
     } catch (error) {
-      this.logger.error({ event: 'flexcube.sync.failed', error: oraCode(error) });
+      this.logger.error({ event: `${this.name}.failed`, error: oraCode(error) });
     }
   }
 

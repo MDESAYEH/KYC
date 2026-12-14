@@ -56,6 +56,7 @@ async function main(): Promise<void> {
       stagingTable: config.flexcube.stagingTable,
       inProgressStatus: config.flexcube.stagingStatusInProgress,
       keypersonTypeColumn: config.flexcube.keypersonTypeColumn,
+      ...(config.obdxAuth.enabled ? { obdxAuth: { makerId: config.obdxAuth.makerId } } : {}),
     });
     const lines = await checkOracleSql(db, catalog);
     for (const l of lines) {
