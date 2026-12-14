@@ -155,9 +155,10 @@ describe('OBDX account query', () => {
       [],
     );
     for (const needed of [
+      'FUNCTIONID',
+      'KEYPATTERN',
+      'NEWACTION',
       'UNAUTHSTAT',
-      'OPENSTAT',
-      'NEVERAUTH',
       'MAKERID',
       'CLEANSTATUS',
       'PICKEDSTATUS',
@@ -165,9 +166,18 @@ describe('OBDX account query', () => {
     ]) {
       assert.ok(binds.includes(needed), needed);
     }
-    assert.match(sql, /FROM STTM_CUST_ACCOUNT a/);
-    assert.match(sql, /SELECT MAX\(x\.SEQ_NO\)/, 'only the latest SEQ_NO counts');
-    assert.match(sql, /ONCE_AUTH = :neverAuth/, 'new accounts only');
+    // an unauthorized new account exists only in the maintenance log (Finexta, UAT1 00005904)
+    assert.match(sql, /FROM STTB_RECORD_LOG r/);
+    assert.doesNotMatch(sql, /STTM_CUST_ACCOUNT a/);
+    assert.match(sql, /r\.CHAR_FLD_2 AS CUST_AC_NO/);
+    assert.match(sql, /r\.CHAR_FLD_4 AS CUST_NO/);
+    assert.match(sql, /ACTION_CODE = :newAction/, 'new accounts only');
+    assert.match(
+      sql,
+      /SELECT MAX\(x\.MOD_NO\) FROM STTB_RECORD_LOG x/,
+      'latest record of the account',
+    );
+    assert.match(sql, /SELECT MAX\(y\.SEQ_NO\)/, 'only the latest SEQ_NO counts');
   });
 
   it('source maps rows and sends the binds', async () => {
@@ -188,9 +198,10 @@ describe('OBDX account query', () => {
       { branch: '004', account: '0040000000001', modNo: null, customerNo: '00005904' },
     ]);
     assert.deepEqual(seen[0], {
+      functionId: 'IADCUSAC',
+      keyPattern: '%STTM_CUST_ACCOUNT~%',
+      newAction: 'NEW',
       unauthStat: 'U',
-      openStat: 'O',
-      neverAuth: 'N',
       makerId: 'FCATOP',
       cleanStatus: 'CLEAN',
       pickedStatus: 'P',

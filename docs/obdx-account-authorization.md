@@ -2,9 +2,8 @@
 
 Status: implemented, **off by default** (`OBDX_AUTH_ENABLED`). Turn it on once:
 
-- the FLEXCUBE user of the adapter has `SELECT` on `STTM_CUST_ACCOUNT` (Tarek);
+- the FLEXCUBE user of the adapter has `SELECT` on `STTB_RECORD_LOG` and `STTM_CUST_ACCOUNT` (Tarek, granted 14/12);
 - a FLEXCUBE checker user exists for the adapter, different from the maker `FCATOP` (Issa);
-- Finexta confirms that an unauthorized OBDX account is in `STTM_CUST_ACCOUNT` with `AUTH_STAT = 'U'`.
 
 ## Flow
 
@@ -12,7 +11,7 @@ Every `OBDX_AUTH_INTERVAL_MS` the adapter lists the accounts to authorize (`src/
 
 | Condition | Why |
 |---|---|
-| `AUTH_STAT = 'U'`, `RECORD_STAT = 'O'`, `ONCE_AUTH = 'N'` | a new open account, never authorized (a modification of an old account is never authorized here) |
+| `STTB_RECORD_LOG`: `FUNCTION_ID = 'IADCUSAC'`, `ACTION_CODE = 'NEW'`, `AUTH_STAT = 'U'`, latest `MOD_NO` of the `KEY_ID` | a new account never authorized (a modification of an old account is never authorized here) |
 | `MAKER_ID = OBDX_AUTH_MAKER_ID` (FCATOP) | opened by OBDX, not by a branch |
 | the customer's **latest** `SEQ_NO` in the staging table has `REIS_FINAL_STATUS = 'CLEAN'` | an older CLEAN does not count when a later submission is pending, blocked or failed |
 | every `STTM_CUSTOMER_CUSTOM` row of the customer is `P` | nothing waits to be sent (U / R) and nothing failed (E) |
@@ -48,11 +47,12 @@ See `.env.example` (`OBDX_AUTH_*`). Contract read from the UAT1 WSDL / XSD on 14
 
 ## Open before turning it on (14/12/2026)
 
-- **Source of unauthorized accounts.** Finexta (Abhilash, 14/12): an account OBDX opened and nobody authorized is
-  in `STTB_RECORD_LOG` only (`FUNCTION_ID = 'IADCUSAC'`, `MAKER_ID = 'FCATOP'`, `AUTH_STAT = 'U'`, account in
-  `CHAR_FLD_2`, branch in `BRANCH_CODE`), not in `STTM_CUST_ACCOUNT`. `obdx-account.source.ts` still reads
-  `STTM_CUST_ACCOUNT`: it changes once Finexta names the column of `STTB_RECORD_LOG` that holds the customer number
-  and the exact `KEY_ID` format (the latest record per account: `MAX(MOD_NO)` per `KEY_ID`).
+- **Source of unauthorized accounts: done (14/12).** An account OBDX opened and nobody authorized is not in
+  `STTM_CUST_ACCOUNT`; it exists only in `STTB_RECORD_LOG` (Finexta, checked on UAT1 with 00005904):
+  `KEY_ID = '~STTM_CUST_ACCOUNT~<branch>~<account>~'`, `FUNCTION_ID = 'IADCUSAC'`, `ACTION_CODE = 'NEW'`,
+  `MAKER_ID = 'FCATOP'`, `AUTH_STAT = 'U'`, account in `CHAR_FLD_2`, customer in `CHAR_FLD_4`. The source reads it,
+  latest record per account (`MAX(MOD_NO)` per `KEY_ID`). After authorization the account is in `STTM_CUST_ACCOUNT`
+  (the NAD step reads it there).
 - **Authorizing user.** FCATOP itself, or the checker user Issa creates. The settings refuse a checker equal to the
   maker until this is confirmed.
 
