@@ -1,0 +1,54 @@
+import { Logger } from '@nestjs/common';
+import { NotificationKind } from '../persistence/obdx-notification';
+
+/** Sends one SMS. The gateway is not known yet (14/12/2026): only the log channel exists. */
+export interface ISmsSender {
+  readonly channel: string;
+  /** Throws on failure; the message is then retried. */
+  send(phoneNumber: string, text: string, kind: NotificationKind): Promise<void>;
+}
+
+/** Tells compliance that a new OBDX customer waits for their decision. */
+export interface IComplianceMailer {
+  readonly channel: string;
+  notifyPending(item: { customerNo: string; kycRefNo: string; seqNo: number }): Promise<void>;
+}
+
+/**
+ * Channel "log": nothing leaves the adapter, the message is only logged (kind, customer, text length; never the phone
+ * number nor the text). Used until the SMS gateway and the mail server are given, so the decisions, the once-only rule
+ * and the OBDX-only filter can be watched on UAT before anything reaches a customer.
+ */
+export class LogOnlySmsSender implements ISmsSender {
+  readonly channel = 'log';
+  private readonly logger = new Logger('ObdxSms');
+
+  async send(phoneNumber: string, text: string, kind: NotificationKind): Promise<void> {
+    this.logger.log({
+      event: 'obdx.sms.logged',
+      kind,
+      phoneDigits: phoneNumber.length,
+      textLength: text.length,
+    });
+  }
+}
+
+export class LogOnlyComplianceMailer implements IComplianceMailer {
+  readonly channel = 'log';
+  private readonly logger = new Logger('ObdxComplianceMail');
+
+  async notifyPending(item: {
+    customerNo: string;
+    kycRefNo: string;
+    seqNo: number;
+  }): Promise<void> {
+    this.logger.log({ event: 'obdx.complianceMail.logged', ...item });
+  }
+}
+
+/** Default texts: drafts until the bank gives the final Arabic / English wording (OBDX_SMS_TEXT_*). */
+export const DEFAULT_SMS_TEXTS: Record<'UNDER_REVIEW' | 'BLOCKED' | 'ACCOUNT_OPENED', string> = {
+  UNDER_REVIEW: 'تم استلام طلبك ويتم الآن مراجعة بياناتك، وسنبلغك بالنتيجة.',
+  BLOCKED: 'يوجد لديك نواقص في بيانات فتح الحساب، يرجى مراجعة الفرع.',
+  ACCOUNT_OPENED: 'تم فتح حسابك لدى مصرف الاستثمار العربي الإسلامي بنجاح.',
+};

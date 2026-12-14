@@ -1,3 +1,5 @@
+import { ObdxNotificationEntity } from './entities/obdx-notification.entity';
+import { ObdxNotification1790000000008 } from './migrations/1790000000008-ObdxNotification';
 import { ObdxAccountEntity } from './entities/obdx-account.entity';
 import { ObdxAccount1790000000007 } from './migrations/1790000000007-ObdxAccount';
 import { DataSourceOptions } from 'typeorm';
@@ -19,6 +21,7 @@ export const ENTITIES = [
   ReferenceMappingEntity,
   WebhookEventEntity,
   ObdxAccountEntity,
+  ObdxNotificationEntity,
 ];
 export const MIGRATIONS = [
   InitialSchema1790000000000,
@@ -29,6 +32,7 @@ export const MIGRATIONS = [
   RevisionCount1790000000005,
   SentSeqNo1790000000006,
   ObdxAccount1790000000007,
+  ObdxNotification1790000000008,
 ];
 
 /**

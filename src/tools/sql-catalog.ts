@@ -11,6 +11,7 @@ import { NadDataSource } from '../obdx-auth/nad-data.source';
 import { ObdxAccountSource } from '../obdx-auth/obdx-account.source';
 import { ReisFinalStatus } from '../reis/reis-status';
 import { failedSubmissionsSql, longPendingSql } from '../report/daily-report.queries';
+import { NotifySource } from '../obdx-notify/notify.source';
 
 /**
  * The exact SQL text of EVERY statement the integration layer can send to FLEXCUBE, collected by
@@ -61,6 +62,8 @@ export interface CatalogOptions {
   keypersonTypeColumn: string;
   /** Include the OBDX account query (needs SELECT on STTM_CUST_ACCOUNT): OBDX_AUTH_ENABLED=true. */
   obdxAuth?: { makerId: string };
+  /** Include the OBDX notification queries (OBDX_NOTIFY_ENABLED=true). */
+  obdxNotify?: { makerId: string };
   /** Include the NAD data query (OBDX_NAD_ENABLED=true). */
   nad?: { nationalIdColumn: string; phoneColumn: string };
 }
@@ -161,6 +164,11 @@ export async function collectSqlCatalog(opts: CatalogOptions): Promise<CatalogEn
   if (opts.obdxAuth) {
     const obdx = new ObdxAccountSource(rec, opts.stagingTable, opts.obdxAuth.makerId);
     await step('obdx.findPending', () => obdx.findPending(1));
+  }
+  if (opts.obdxNotify) {
+    const notify = new NotifySource(rec, opts.stagingTable, opts.obdxNotify.makerId);
+    await step('notify.findDecisions', () => notify.findDecisions('2026-01-01T00:00:00', 1));
+    await step('notify.phoneOf', () => notify.phoneOf('CATALOG'));
   }
   if (opts.nad) {
     const nad = new NadDataSource(rec, opts.nad.nationalIdColumn, opts.nad.phoneColumn);

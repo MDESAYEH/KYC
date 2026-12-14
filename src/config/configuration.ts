@@ -112,6 +112,23 @@ export interface AppConfig {
     /** Wait after a failure (OBDX_NAD_RETRY_DELAY_MS, default 300000). */
     retryDelayMs: number;
   };
+  /**
+   * Messages of the OBDX flow (SMS to the customer, mail to compliance). Off unless OBDX_NOTIFY_ENABLED=true.
+   * Only the log channel exists until the SMS gateway and the mail server are given.
+   */
+  obdxNotify: {
+    enabled: boolean;
+    /** Decisions / authorizations before this are never announced (OBDX_NOTIFY_SINCE, ISO, database clock). */
+    since: string | undefined;
+    /** OBDX_NOTIFY_CHANNEL: log (only value for now). */
+    channel: string;
+    intervalMs: number;
+    batchSize: number;
+    maxAttempts: number;
+    retryDelayMs: number;
+    /** OBDX_SMS_TEXT_UNDER_REVIEW / _BLOCKED / _ACCOUNT_OPENED (drafts by default). */
+    texts: { UNDER_REVIEW?: string; BLOCKED?: string; ACCOUNT_OPENED?: string };
+  };
   /** Production DB is TBD. sqlite (local dev/test only) is the only supported type for now. */
   database: { type: string; sqlitePath: string | undefined };
 }
@@ -187,6 +204,20 @@ export function loadConfiguration(env: NodeJS.ProcessEnv = process.env): AppConf
       batchSize: clamp(num(env.OBDX_NAD_BATCH_SIZE) ?? 20, 1, 200),
       maxAttempts: atLeast(num(env.OBDX_NAD_MAX_ATTEMPTS) ?? 5, 1),
       retryDelayMs: atLeast(num(env.OBDX_NAD_RETRY_DELAY_MS) ?? 300_000, 1_000),
+    },
+    obdxNotify: {
+      enabled: env.OBDX_NOTIFY_ENABLED === 'true',
+      since: str(env.OBDX_NOTIFY_SINCE),
+      channel: str(env.OBDX_NOTIFY_CHANNEL) ?? 'log',
+      intervalMs: atLeast(num(env.OBDX_NOTIFY_INTERVAL_MS) ?? 10_000, 1_000),
+      batchSize: clamp(num(env.OBDX_NOTIFY_BATCH_SIZE) ?? 50, 1, 500),
+      maxAttempts: atLeast(num(env.OBDX_NOTIFY_MAX_ATTEMPTS) ?? 3, 1),
+      retryDelayMs: atLeast(num(env.OBDX_NOTIFY_RETRY_DELAY_MS) ?? 300_000, 1_000),
+      texts: {
+        UNDER_REVIEW: str(env.OBDX_SMS_TEXT_UNDER_REVIEW),
+        BLOCKED: str(env.OBDX_SMS_TEXT_BLOCKED),
+        ACCOUNT_OPENED: str(env.OBDX_SMS_TEXT_ACCOUNT_OPENED),
+      },
     },
     database: {
       type: env.DB_TYPE ?? 'sqlite',

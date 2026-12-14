@@ -6,6 +6,7 @@ import { FlexcubeSyncModule } from './flexcube-sync/flexcube-sync.module';
 import { HealthModule } from './health/health.module';
 import { MappingModule } from './mapping/mapping.module';
 import { ObdxAuthModule } from './obdx-auth/obdx-auth.module';
+import { ObdxNotifyModule } from './obdx-notify/obdx-notify.module';
 import { PersistenceModule } from './persistence/persistence.module';
 import { ReisModule } from './reis/reis.module';
 import { WebhookModule } from './webhook/webhook.module';
@@ -21,6 +22,7 @@ import { WebhookModule } from './webhook/webhook.module';
     WebhookModule,
     FlexcubeSyncModule,
     ObdxAuthModule,
+    ObdxNotifyModule,
     HealthModule,
   ],
 })
