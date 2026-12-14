@@ -10,6 +10,7 @@ import {
 import { NadDataSource } from '../obdx-auth/nad-data.source';
 import { ObdxAccountSource } from '../obdx-auth/obdx-account.source';
 import { ReisFinalStatus } from '../reis/reis-status';
+import { failedSubmissionsSql, longPendingSql } from '../report/daily-report.queries';
 
 /**
  * The exact SQL text of EVERY statement the integration layer can send to FLEXCUBE, collected by
@@ -153,6 +154,10 @@ export async function collectSqlCatalog(opts: CatalogOptions): Promise<CatalogEn
       idempotencyKey: 'catalog',
     }),
   );
+  await step('report.failedSubmissions', () =>
+    rec.query(failedSubmissionsSql(opts.stagingTable), {}),
+  );
+  await step('report.longPending', () => rec.query(longPendingSql(opts.stagingTable), {}));
   if (opts.obdxAuth) {
     const obdx = new ObdxAccountSource(rec, opts.stagingTable, opts.obdxAuth.makerId);
     await step('obdx.findPending', () => obdx.findPending(1));
