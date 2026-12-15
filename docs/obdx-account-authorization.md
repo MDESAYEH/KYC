@@ -84,11 +84,30 @@ id, phone or IBAN). Each pass then registers the `PENDING` ones in NAD (`src/obd
 | 409 (NAD-001) | `ALREADY_ENROLLED` | done |
 | customer not Libyan (`STTM_CUSTOMER.NATIONALITY`) with `OBDX_NAD_LIBYANS_ONLY=true` | `NOT_ELIGIBLE` | nothing sent |
 | a value breaks the rules above | `PENDING`, error `INVALID_DATA:<fields>` | read again after the delay (a correction is picked up) |
-| 422 / 400, 401 / 403, 5xx, network | `PENDING`, error = code (+ field names) | retried after `OBDX_NAD_RETRY_DELAY_MS` |
+| 422 / 400 (NAD refused data that passed the checks above) | `REJECTED`, error `VAL-101:<fields>` | no retry: fix the data in FLEXCUBE, then set `nad_status` back to `PENDING` (below) |
+| 401 / 403, 5xx, network | `PENDING`, error = code | retried after `OBDX_NAD_RETRY_DELAY_MS` |
 | attempts exhausted | `GAVE_UP` | operator |
 
-Logs: `obdx.nad.enrolled`, `obdx.nad.alreadyEnrolled`, `obdx.nad.notEligible`, `obdx.nad.failed`, `obdx.nad.gaveUp`
-(branch, account, customer number, error code; never the national id, phone or IBAN).
+Logs: `obdx.nad.enrolled`, `obdx.nad.alreadyEnrolled`, `obdx.nad.notEligible`, `obdx.nad.rejected`, `obdx.nad.failed`,
+`obdx.nad.gaveUp` (branch, account, customer number, error code; never the national id, phone or IBAN).
+`obdx.nad.rejected` also carries NAD's messages, runs of 4+ digits masked.
+
+NAD checks in two steps: the formats first (table above), then rules the adapter cannot see. One seen on UAT
+(15/12/2026): `phoneNumber: This phone number is belongs for another individual.` (a phone number belongs to one person
+only). Those answers are `REJECTED`.
+
+To send a `REJECTED` (or `GAVE_UP`) account again after the correction, from `/opt/KYC`:
+
+```bash
+node -e 'require("dotenv").config(); const db=require("better-sqlite3")(process.env.DB_SQLITE_PATH||"./var/kyc-local.sqlite");
+console.log(db.prepare("UPDATE obdx_account SET nad_status=\x27PENDING\x27, nad_attempts=0, nad_next_at=NULL WHERE account_key=?").run("001/<account>"))'
+```
+
+## Lookup (manual checks)
+
+`GET {NAD_BASE_URL}/api/v1/individuals/lookup?schema=iban&id=LY...` (header `X-API-Key`). `iban` is the only accepted
+`schema`. Unknown IBAN: 422 `The selected id does not exists in the system.`; registered: 200 with `alias`, account name,
+IBAN and institution (028). First registration through the adapter on UAT1: 15/12/2026, customer 00000014.
 
 ## Deploy
 

@@ -37,7 +37,7 @@ export function localSource(ds: DataSource): LocalReportSource {
       ds.query(
         `SELECT account_key, customer_no, nad_status, nad_attempts, nad_error, nad_at
            FROM obdx_account
-          WHERE nad_status = 'GAVE_UP' OR (nad_status = 'PENDING' AND nad_attempts > 0)
+          WHERE nad_status IN ('GAVE_UP', 'REJECTED') OR (nad_status = 'PENDING' AND nad_attempts > 0)
           ORDER BY nad_at DESC LIMIT 200`,
       ),
   };

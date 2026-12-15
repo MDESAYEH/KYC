@@ -27,8 +27,11 @@ export interface NadEnrollment {
 export type NadEnrollResult =
   | { kind: 'ENROLLED' }
   | { kind: 'ALREADY_ENROLLED'; code: string }
-  /** NAD refused the data: code (VAL-101 / NAD-002) and the field names, never their values */
-  | { kind: 'REFUSED'; httpStatus: number; code: string; fields: string[] }
+  /**
+   * NAD refused the data: code (VAL-101 / NAD-002), the field names and NAD's own messages (e.g. "This phone number
+   * is belongs for another individual."), never the values sent. Runs of 4+ digits in a message are masked.
+   */
+  | { kind: 'REFUSED'; httpStatus: number; code: string; fields: string[]; messages: string[] }
   /** anything else: network, timeout, 401 / 403, 5xx, unreadable answer */
   | { kind: 'ERROR'; code: string };
 
@@ -81,10 +84,26 @@ export function interpretNadAnswer(status: number, data: unknown): NadEnrollResu
   if (status >= 200 && status < 300) return { kind: 'ENROLLED' };
   if (status === 409) return { kind: 'ALREADY_ENROLLED', code };
   if (status === 400 || status === 422) {
-    const fields = Object.keys(body.error?.errors ?? {}).sort();
-    return { kind: 'REFUSED', httpStatus: status, code, fields };
+    const errors = body.error?.errors ?? {};
+    const fields = Object.keys(errors).sort();
+    const messages = fields.flatMap((field) => {
+      const list = Array.isArray(errors[field]) ? (errors[field] as unknown[]) : [errors[field]];
+      return list
+        .filter((m): m is string => typeof m === 'string' && m.trim() !== '')
+        .map((m) => `${field}: ${safeNadMessage(m)}`);
+    });
+    return { kind: 'REFUSED', httpStatus: status, code, fields, messages };
   }
   return { kind: 'ERROR', code: `HTTP_${status}${code !== `HTTP_${status}` ? `:${code}` : ''}` };
+}
+
+/** NAD's message, short and without anything that looks like a number from the request (4+ digits). */
+export function safeNadMessage(message: string): string {
+  return message
+    .replace(/\d{4,}/g, '#')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 160);
 }
 
 // ---- data rules, checked before anything is sent ----------------------------------------------

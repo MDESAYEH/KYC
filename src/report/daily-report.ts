@@ -114,7 +114,7 @@ export async function buildDailyReport(
   sections.push(
     await section(
       'NAD registrations failing or given up',
-      'GAVE_UP: register by hand or fix the data. PENDING with attempts: retried automatically.',
+      'REJECTED: NAD refused the data, fix it in FLEXCUBE then set nad_status back to PENDING. GAVE_UP: register by hand or fix the data. PENDING with attempts: retried automatically.',
       ['account_key', 'customer_no', 'nad_status', 'nad_attempts', 'nad_error', 'nad_at'],
       () => local.nadProblems(),
       describe,

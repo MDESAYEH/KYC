@@ -111,7 +111,10 @@ describe('NAD client', () => {
       error: {
         code: 'VAL-101',
         message: 'Invalid input.',
-        errors: { phoneNumber: ['...'], nationalId: ['...'] },
+        errors: {
+          phoneNumber: ['This phone number is belongs for another individual.'],
+          nationalId: ['The national id field must be 12 digits.', 'Id 119890000000 is unknown.'],
+        },
       },
     });
     assert.deepEqual(refused, {
@@ -119,6 +122,11 @@ describe('NAD client', () => {
       httpStatus: 422,
       code: 'VAL-101',
       fields: ['nationalId', 'phoneNumber'],
+      messages: [
+        'nationalId: The national id field must be 12 digits.',
+        'nationalId: Id # is unknown.',
+        'phoneNumber: This phone number is belongs for another individual.',
+      ],
     });
     assert.deepEqual(interpretNadAnswer(409, { error: { code: 'NAD-001' } }), {
       kind: 'ALREADY_ENROLLED',
@@ -276,7 +284,12 @@ describe('ObdxNadService', () => {
   });
 
   it('enrolls with the normalized values and never logs them', async () => {
-    assert.deepEqual(await service().runOnce(), { enrolled: 1, failed: 0, notEligible: 0 });
+    assert.deepEqual(await service().runOnce(), {
+      enrolled: 1,
+      failed: 0,
+      notEligible: 0,
+      rejected: 0,
+    });
     assert.deepEqual(nad.sent[0], {
       nationalId: NID,
       phoneNumber: '0912345678',
@@ -305,12 +318,16 @@ describe('ObdxNadService', () => {
   it('data that breaks NAD rules is not sent; retried after the delay, then given up', async () => {
     row = { ...row, NATIONAL_ID: 'Aa752211', IBAN_AC_NO: null };
     const s = service();
-    assert.deepEqual(await s.runOnce(), { enrolled: 0, failed: 1, notEligible: 0 });
+    assert.deepEqual(await s.runOnce(), { enrolled: 0, failed: 1, notEligible: 0, rejected: 0 });
     assert.equal(nad.sent.length, 0);
     let r = registry.rows.get('001/0010660059041103');
     assert.equal(r?.nadStatus, 'PENDING');
     assert.equal(r?.nadError, 'INVALID_DATA:nationalId,account.iban');
-    assert.deepEqual(await s.runOnce(), { enrolled: 0, failed: 0, notEligible: 0 }, 'waits');
+    assert.deepEqual(
+      await s.runOnce(),
+      { enrolled: 0, failed: 0, notEligible: 0, rejected: 0 },
+      'waits',
+    );
     now += 1000;
     await s.runOnce();
     r = registry.rows.get('001/0010660059041103');
@@ -329,23 +346,54 @@ describe('ObdxNadService', () => {
     assert.equal(nad.sent[0].phoneNumber, '0922222222');
   });
 
-  it('a REIS refusal / gateway error keeps the code and field names', async () => {
+  it('a NAD refusal is REJECTED at once (no retry), with the code, fields and NAD messages in the log', async () => {
     nad.answers = [
-      { kind: 'REFUSED', httpStatus: 422, code: 'VAL-101', fields: ['account.number'] },
-      { kind: 'ERROR', code: 'HTTP_503' },
+      {
+        kind: 'REFUSED',
+        httpStatus: 422,
+        code: 'VAL-101',
+        fields: ['phoneNumber'],
+        messages: ['phoneNumber: This phone number is belongs for another individual.'],
+      },
     ];
     const s = service({ maxAttempts: 5 });
-    await s.runOnce();
-    assert.equal(registry.rows.get('001/0010660059041103')?.nadError, 'VAL-101:account.number');
+    assert.deepEqual(await s.runOnce(), { enrolled: 0, failed: 0, notEligible: 0, rejected: 1 });
+    const r = registry.rows.get('001/0010660059041103');
+    assert.equal(r?.nadStatus, 'REJECTED');
+    assert.equal(r?.nadError, 'VAL-101:phoneNumber');
+    assert.equal(r?.nadNextAt, null);
+    const [log] = logs.of('obdx.nad.rejected');
+    assert.deepEqual(log.messages, [
+      'phoneNumber: This phone number is belongs for another individual.',
+    ]);
     now += 1000;
+    assert.deepEqual(
+      await s.runOnce(),
+      { enrolled: 0, failed: 0, notEligible: 0, rejected: 0 },
+      'not retried',
+    );
+    assert.equal(nad.sent.length, 1);
+    assert.ok(!logs.text().includes('0912345678'));
+  });
+
+  it('a gateway error keeps its code and is retried', async () => {
+    nad.answers = [{ kind: 'ERROR', code: 'HTTP_503' }];
+    const s = service({ maxAttempts: 5 });
     await s.runOnce();
     assert.equal(registry.rows.get('001/0010660059041103')?.nadError, 'HTTP_503');
+    now += 1000;
+    await s.runOnce();
     assert.equal(registry.rows.get('001/0010660059041103')?.nadAttempts, 2);
   });
 
   it('not Libyan: NOT_ELIGIBLE, nothing sent (unless the rule is off)', async () => {
     row = { ...row, NATIONALITY: 'EG' };
-    assert.deepEqual(await service().runOnce(), { enrolled: 0, failed: 0, notEligible: 1 });
+    assert.deepEqual(await service().runOnce(), {
+      enrolled: 0,
+      failed: 0,
+      notEligible: 1,
+      rejected: 0,
+    });
     assert.equal(nad.sent.length, 0);
     assert.equal(registry.rows.get('001/0010660059041103')?.nadStatus, 'NOT_ELIGIBLE');
   });

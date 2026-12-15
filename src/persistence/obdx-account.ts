@@ -11,7 +11,13 @@ export type NadStatus =
   /** the customer is out of NAD's scope (e.g. not Libyan): nothing is sent */
   | 'NOT_ELIGIBLE'
   /** attempts exhausted: left to an operator */
-  | 'GAVE_UP';
+  | 'GAVE_UP'
+  /**
+   * NAD refused data that passed the adapter's own checks (e.g. the phone number belongs to another person in NAD):
+   * the same data would be refused again, so there is no retry. Fix it in FLEXCUBE, then set nad_status back to
+   * PENDING (docs/obdx-account-authorization.md).
+   */
+  | 'REJECTED';
 
 export interface ObdxAccountRecord {
   /** `<branch>/<account>` */

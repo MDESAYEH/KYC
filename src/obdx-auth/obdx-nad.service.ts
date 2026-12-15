@@ -25,6 +25,8 @@ export interface NadPassResult {
   enrolled: number;
   failed: number;
   notEligible: number;
+  /** refused by NAD: no retry */
+  rejected: number;
 }
 
 type Built = { enrollment: NadEnrollment } | { missing: string[] };
@@ -32,7 +34,8 @@ type Built = { enrollment: NadEnrollment } | { missing: string[] };
 /**
  * Registers in NAD every account the adapter authorized (obdx_account, nad_status PENDING). The data is read from
  * FLEXCUBE at each attempt, so a corrected value is picked up by the next one. 409 (already registered) closes the
- * account like a success. Failures wait retryDelayMs, up to maxAttempts, then the account is GAVE_UP for an operator.
+ * account like a success. A refusal of NAD (400 / 422) is REJECTED at once: the same data would be refused again.
+ * Other failures wait retryDelayMs, up to maxAttempts, then the account is GAVE_UP for an operator.
  * The national id, phone number and IBAN are never logged nor stored here.
  */
 export class ObdxNadService {
@@ -47,13 +50,14 @@ export class ObdxNadService {
   ) {}
 
   async runOnce(): Promise<NadPassResult> {
-    const result: NadPassResult = { enrolled: 0, failed: 0, notEligible: 0 };
+    const result: NadPassResult = { enrolled: 0, failed: 0, notEligible: 0, rejected: 0 };
     const due = await this.accounts.findNadDue(new Date(this.now()), this.options.batchSize);
     for (const record of due) {
       const outcome = await this.enroll(record);
       await this.accounts.recordNad(record.accountKey, outcome, new Date(this.now()));
       if (outcome.status === 'ENROLLED' || outcome.status === 'ALREADY_ENROLLED') result.enrolled++;
       else if (outcome.status === 'NOT_ELIGIBLE') result.notEligible++;
+      else if (outcome.status === 'REJECTED') result.rejected++;
       else result.failed++;
     }
     return result;
@@ -85,8 +89,18 @@ export class ObdxNadService {
       case 'ALREADY_ENROLLED':
         this.logger.log({ event: 'obdx.nad.alreadyEnrolled', code: answer.code, ...ids });
         return { status: 'ALREADY_ENROLLED', attempts, nextAt: null, error: answer.code };
-      case 'REFUSED':
-        return this.failed(attempts, `${answer.code}:${answer.fields.join(',')}`, ids);
+      case 'REFUSED': {
+        const error = `${answer.code}:${answer.fields.join(',')}`;
+        this.logger.warn({
+          event: 'obdx.nad.rejected',
+          code: answer.code,
+          httpStatus: answer.httpStatus,
+          fields: answer.fields,
+          messages: answer.messages,
+          ...ids,
+        });
+        return { status: 'REJECTED', attempts, nextAt: null, error };
+      }
       default:
         return this.failed(attempts, answer.code, ids);
     }
