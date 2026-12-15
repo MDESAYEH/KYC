@@ -81,6 +81,8 @@ export interface AppConfig {
     batchSize: number;
     /** HTTP timeout of one call (OBDX_AUTH_TIMEOUT_MS, default 30000). */
     timeoutMs: number;
+    /** Only accounts of these branches (OBDX_AUTH_BRANCHES, comma separated, e.g. 001). Empty = every branch. */
+    branches: string[];
     /** Failed calls per account revision before it is left to a branch user (OBDX_AUTH_MAX_ATTEMPTS, default 3). */
     maxAttempts: number;
     /** Wait before another call after a failure (OBDX_AUTH_RETRY_DELAY_MS, default 300000). */
@@ -186,6 +188,10 @@ export function loadConfiguration(env: NodeJS.ProcessEnv = process.env): AppConf
       userId: str(env.OBDX_AUTH_USER_ID),
       entity: str(env.OBDX_AUTH_ENTITY),
       makerId: str(env.OBDX_AUTH_MAKER_ID) ?? 'FCATOP',
+      branches: (env.OBDX_AUTH_BRANCHES ?? '')
+        .split(',')
+        .map((v) => v.trim())
+        .filter(Boolean),
       intervalMs: atLeast(num(env.OBDX_AUTH_INTERVAL_MS) ?? 10_000, 1_000),
       batchSize: clamp(num(env.OBDX_AUTH_BATCH_SIZE) ?? 20, 1, 200),
       timeoutMs: atLeast(num(env.OBDX_AUTH_TIMEOUT_MS) ?? 30_000, 1_000),

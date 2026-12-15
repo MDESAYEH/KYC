@@ -56,7 +56,14 @@ async function main(): Promise<void> {
       stagingTable: config.flexcube.stagingTable,
       inProgressStatus: config.flexcube.stagingStatusInProgress,
       keypersonTypeColumn: config.flexcube.keypersonTypeColumn,
-      ...(config.obdxAuth.enabled ? { obdxAuth: { makerId: config.obdxAuth.makerId } } : {}),
+      ...(config.obdxAuth.enabled
+        ? {
+            obdxAuth: {
+              makerId: config.obdxAuth.makerId,
+              branches: config.obdxAuth.branches,
+            },
+          }
+        : {}),
       ...(config.obdxNotify.enabled ? { obdxNotify: { makerId: config.obdxAuth.makerId } } : {}),
       ...(config.nad.enabled && config.nad.nationalIdColumn
         ? {

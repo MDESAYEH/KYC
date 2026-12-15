@@ -180,6 +180,30 @@ describe('OBDX account query', () => {
     assert.match(sql, /SELECT MAX\(y\.SEQ_NO\)/, 'only the latest SEQ_NO counts');
   });
 
+  it('limited to the configured branches, one bind each', async () => {
+    assert.doesNotMatch(pendingObdxAccountsSql(STAGING), /BRANCH_CODE IN/);
+    const sql = pendingObdxAccountsSql(STAGING, 2);
+    assert.match(sql, /r\.BRANCH_CODE IN \(:branch0, :branch1\)/);
+    const seen: SqlBinds[] = [];
+    const db = {
+      execute: async () => ({ rowsAffected: 0 }),
+      query: async (_sql: string, binds: SqlBinds): Promise<SqlRow[]> => {
+        seen.push(binds);
+        return [];
+      },
+    };
+    await new ObdxAccountSource(db, STAGING, 'FCATOP', ['001', '002']).findPending(5);
+    assert.equal(seen[0].branch0, '001');
+    assert.equal(seen[0].branch1, '002');
+    const cfg = loadConfiguration({ OBDX_AUTH_BRANCHES: ' 001, ,002 ' }).obdxAuth;
+    assert.deepEqual(cfg.branches, ['001', '002']);
+    assert.ok(
+      obdxAuthConfigProblems({ ...cfg, branches: ['1;DROP'] }).some((p) =>
+        p.includes('OBDX_AUTH_BRANCHES'),
+      ),
+    );
+  });
+
   it('source maps rows and sends the binds', async () => {
     const seen: SqlBinds[] = [];
     const db = {

@@ -31,6 +31,9 @@ export function obdxAuthConfigProblems(config: AppConfig['obdxAuth']): string[] 
     problems.push('OBDX_AUTH_SERVICE_URL must be the FCUBSIAService http(s) URL');
   }
   if (!config.userId) problems.push('OBDX_AUTH_USER_ID (the FLEXCUBE checker user) is required');
+  if (config.branches.some((b) => !/^[0-9A-Z]{1,3}$/.test(b))) {
+    problems.push('OBDX_AUTH_BRANCHES must list branch codes (comma separated, e.g. 001)');
+  }
   return problems;
 }
 
@@ -107,7 +110,7 @@ export function createObdxAccountAuth(
   if (problems.length > 0) throw new ObdxAuthConfigError(problems.join('; '));
   assertSafeTableName(stagingTable);
   return new ObdxAccountAuthService(
-    new ObdxAccountSource(executor, stagingTable, config.makerId),
+    new ObdxAccountSource(executor, stagingTable, config.makerId, config.branches),
     new FcubsIaClient(config.serviceUrl as string, config.timeoutMs),
     {
       source: config.source,

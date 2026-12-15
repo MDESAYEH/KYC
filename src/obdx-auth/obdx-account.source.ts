@@ -18,9 +18,11 @@ export interface PendingObdxAccount {
  * Only the latest record of the account counts (MAX(MOD_NO) for the same KEY_ID).
  * The customer: every trigger row is P (nothing waits to be sent or failed) and the LATEST SEQ_NO of its KYC is
  * CLEAN. An older CLEAN does not count when a later submission is pending, blocked or failed.
+ * Optionally limited to some branches (OBDX_AUTH_BRANCHES, one bind each): on UAT1 the authorizing user TEST004 sees
+ * branch 001 only (ST-VALS-002 "Record Not Found" for a branch 004 account, 15/12/2026).
  * Read only: the authorization itself goes through FCUBSIAService.
  */
-export const pendingObdxAccountsSql = (stagingTable: string): string => `
+export const pendingObdxAccountsSql = (stagingTable: string, branchCount = 0): string => `
   SELECT * FROM (
     SELECT r.BRANCH_CODE, r.CHAR_FLD_2 AS CUST_AC_NO, r.MOD_NO, r.CHAR_FLD_4 AS CUST_NO
       FROM STTB_RECORD_LOG r
@@ -28,7 +30,12 @@ export const pendingObdxAccountsSql = (stagingTable: string): string => `
        AND r.KEY_ID LIKE :keyPattern
        AND r.ACTION_CODE = :newAction
        AND r.AUTH_STAT = :unauthStat
-       AND r.MAKER_ID = :makerId
+       AND r.MAKER_ID = :makerId${
+         branchCount > 0
+           ? `
+       AND r.BRANCH_CODE IN (${Array.from({ length: branchCount }, (_, i) => `:branch${i}`).join(', ')})`
+           : ''
+       }
        AND r.MOD_NO = (SELECT MAX(x.MOD_NO) FROM STTB_RECORD_LOG x
                         WHERE x.KEY_ID = r.KEY_ID AND x.FUNCTION_ID = r.FUNCTION_ID)
        AND EXISTS (SELECT 1 FROM STTM_CUSTOMER_CUSTOM c
@@ -53,8 +60,10 @@ export class ObdxAccountSource {
     private readonly db: IFlexcubeSqlExecutor,
     stagingTable: string,
     private readonly makerId: string,
+    /** Only accounts of these branches (OBDX_AUTH_BRANCHES); empty = every branch. */
+    private readonly branches: string[] = [],
   ) {
-    this.sql = pendingObdxAccountsSql(stagingTable);
+    this.sql = pendingObdxAccountsSql(stagingTable, branches.length);
   }
 
   async findPending(maxRows: number): Promise<PendingObdxAccount[]> {
@@ -67,6 +76,7 @@ export class ObdxAccountSource {
       cleanStatus: 'CLEAN',
       pickedStatus: 'P',
       maxRows,
+      ...Object.fromEntries(this.branches.map((b, i) => [`branch${i}`, b])),
     });
     return rows.map((r) => {
       const mod = r.MOD_NO === null || r.MOD_NO === undefined ? null : Number(r.MOD_NO);

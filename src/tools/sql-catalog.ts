@@ -61,7 +61,7 @@ export interface CatalogOptions {
   inProgressStatus: string;
   keypersonTypeColumn: string;
   /** Include the OBDX account query (needs SELECT on STTM_CUST_ACCOUNT): OBDX_AUTH_ENABLED=true. */
-  obdxAuth?: { makerId: string };
+  obdxAuth?: { makerId: string; branches?: string[] };
   /** Include the OBDX notification queries (OBDX_NOTIFY_ENABLED=true). */
   obdxNotify?: { makerId: string };
   /** Include the NAD data query (OBDX_NAD_ENABLED=true). */
@@ -162,7 +162,12 @@ export async function collectSqlCatalog(opts: CatalogOptions): Promise<CatalogEn
   );
   await step('report.longPending', () => rec.query(longPendingSql(opts.stagingTable), {}));
   if (opts.obdxAuth) {
-    const obdx = new ObdxAccountSource(rec, opts.stagingTable, opts.obdxAuth.makerId);
+    const obdx = new ObdxAccountSource(
+      rec,
+      opts.stagingTable,
+      opts.obdxAuth.makerId,
+      opts.obdxAuth.branches ?? [],
+    );
     await step('obdx.findPending', () => obdx.findPending(1));
   }
   if (opts.obdxNotify) {
