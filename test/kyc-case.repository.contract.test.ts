@@ -16,10 +16,13 @@ import { TypeOrmKycCaseRepository } from '../src/persistence/typeorm-kyc-case.re
 import { ReisFinalStatus, ReisOnboardingStatus } from '../src/reis/reis-status';
 import { CIF, KYC_REF } from './support/builders';
 import { InMemoryKycCaseRepository } from './support/in-memory-kyc-cases';
+import { openOracleTestDataSource, oracleTestSettings } from './support/oracle-test-db';
+import { setColumnDialect } from '../src/persistence/column-types';
 
 /**
  * The same cases against the real TypeORM repository (in-memory SQLite, the application's migrations) and
- * against the in-memory fake the workflow / webhook tests use: the fake must behave like the real thing.
+ * against Oracle when KYC_TEST_ORACLE_* is set (see test/support/oracle-test-db.ts), and against the in-memory
+ * fake the workflow / webhook tests use: the fake must behave like the real thing.
  */
 const implementations: {
   name: string;
@@ -28,6 +31,7 @@ const implementations: {
   {
     name: 'TypeOrmKycCaseRepository (in-memory SQLite, migrations)',
     async open() {
+      setColumnDialect('sqlite');
       const dataSource = new DataSource({
         type: 'better-sqlite3',
         database: ':memory:',
@@ -42,6 +46,20 @@ const implementations: {
       return { repo: new TypeOrmKycCaseRepository(dataSource), close: () => dataSource.destroy() };
     },
   },
+  ...(oracleTestSettings
+    ? [
+        {
+          name: 'TypeOrmKycCaseRepository (Oracle, migrations)',
+          async open() {
+            const dataSource = await openOracleTestDataSource();
+            return {
+              repo: new TypeOrmKycCaseRepository(dataSource),
+              close: () => dataSource.destroy(),
+            };
+          },
+        },
+      ]
+    : []),
   {
     name: 'InMemoryKycCaseRepository (test fake)',
     async open() {
@@ -525,7 +543,7 @@ for (const impl of implementations) {
       });
       assert.deepEqual(
         [x.flexcubeUpdateErrorCode, x.flexcubeUpdateErrorMessage],
-        ['FLEXCUBE_UPDATE_FAILED', ''],
+        ['FLEXCUBE_UPDATE_FAILED', null],
       );
       x = await repo.recordFlexcubeUpdateResult(c.internalId, {
         status: FlexcubeUpdateStatus.APPLIED,

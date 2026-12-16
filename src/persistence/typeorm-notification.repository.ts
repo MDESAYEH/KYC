@@ -99,11 +99,11 @@ export class TypeOrmNotificationRepository implements INotificationRepository {
   async findRetryDue(now: Date, limit: number): Promise<NotificationRecord[]> {
     const rows = await this.repo
       .createQueryBuilder('n')
-      .where('n.status = :failed AND (n.next_at IS NULL OR n.next_at <= :now)', {
+      .where('n.status = :failed AND (n.nextAt IS NULL OR n.nextAt <= :now)', {
         failed: 'FAILED',
         now,
       })
-      .orderBy('n.next_at', 'ASC')
+      .orderBy('n.nextAt', 'ASC')
       .limit(limit)
       .getMany();
     return rows.map(toDomain);
@@ -116,11 +116,11 @@ export class TypeOrmNotificationRepository implements INotificationRepository {
     const rows = await this.dataSource
       .getRepository(ObdxAccountEntity)
       .createQueryBuilder('a')
-      .where('a.authorized_at >= :since', { since })
+      .where('a.authorizedAt >= :since', { since })
       .andWhere(
-        `NOT EXISTS (SELECT 1 FROM obdx_notification n WHERE n.notification_key = 'ACCOUNT_OPENED:' || a.account_key)`,
+        `NOT EXISTS (SELECT 1 FROM obdx_notification n WHERE n.notification_key = 'ACCOUNT_OPENED:' || a.accountKey)`,
       )
-      .orderBy('a.authorized_at', 'ASC')
+      .orderBy('a.authorizedAt', 'ASC')
       .limit(limit)
       .getMany();
     return rows.map((r) => ({ accountKey: r.accountKey, customerNo: r.customerNo }));

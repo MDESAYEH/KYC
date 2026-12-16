@@ -62,9 +62,9 @@ export class TypeOrmObdxAccountRepository implements IObdxAccountRepository {
   async findNadDue(now: Date, limit: number): Promise<ObdxAccountRecord[]> {
     const rows = await this.repo
       .createQueryBuilder('a')
-      .where('a.nad_status = :pending', { pending: 'PENDING' })
-      .andWhere('(a.nad_next_at IS NULL OR a.nad_next_at <= :now)', { now })
-      .orderBy('a.authorized_at', 'ASC')
+      .where('a.nadStatus = :pending', { pending: 'PENDING' })
+      .andWhere('(a.nadNextAt IS NULL OR a.nadNextAt <= :now)', { now })
+      .orderBy('a.authorizedAt', 'ASC')
       .limit(limit)
       .getMany();
     return rows.map(toDomain);

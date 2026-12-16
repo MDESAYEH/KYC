@@ -1,4 +1,5 @@
 import { Column, CreateDateColumn, Entity, Index, PrimaryColumn, UpdateDateColumn } from 'typeorm';
+import { dateTime } from '../column-types';
 
 /** ORM mapping for table obdx_notification (see obdx-notification.ts). Internal to the persistence module. */
 @Entity('obdx_notification')
@@ -25,13 +26,13 @@ export class ObdxNotificationEntity {
   @Column({ name: 'attempts', type: 'integer', default: 0 })
   attempts: number;
 
-  @Column({ name: 'next_at', type: 'datetime', nullable: true })
+  @Column(dateTime({ name: 'next_at', nullable: true }))
   nextAt: Date | null;
 
   @Column({ name: 'last_error', type: 'varchar', length: 200, nullable: true })
   lastError: string | null;
 
-  @Column({ name: 'sent_at', type: 'datetime', nullable: true })
+  @Column(dateTime({ name: 'sent_at', nullable: true }))
   sentAt: Date | null;
 
   @CreateDateColumn({ name: 'created_at' })

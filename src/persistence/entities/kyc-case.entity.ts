@@ -1,4 +1,5 @@
 import { Column, CreateDateColumn, Entity, Index, PrimaryColumn, UpdateDateColumn } from 'typeorm';
+import { dateTime } from '../column-types';
 
 /**
  * ORM mapping for table kyc_case. Internal to the persistence module: application code only
@@ -42,7 +43,7 @@ export class KycCaseEntity {
   @Column({ name: 'final_status', type: 'varchar', length: 20, nullable: true })
   finalStatus: string | null;
 
-  @Column({ name: 'final_status_at', type: 'datetime', nullable: true })
+  @Column(dateTime({ name: 'final_status_at', nullable: true }))
   finalStatusAt: Date | null;
 
   @Column({ name: 'final_status_received_count', type: 'integer', default: 0 })
@@ -66,13 +67,13 @@ export class KycCaseEntity {
   @Column({ name: 'flexcube_update_error_message', type: 'varchar', length: 1000, nullable: true })
   flexcubeUpdateErrorMessage: string | null;
 
-  @Column({ name: 'flexcube_updated_at', type: 'datetime', nullable: true })
+  @Column(dateTime({ name: 'flexcube_updated_at', nullable: true }))
   flexcubeUpdatedAt: Date | null;
 
   @Column({ name: 'flexcube_update_attempt_count', type: 'integer', default: 0 })
   flexcubeUpdateAttemptCount: number;
 
-  @Column({ name: 'flexcube_last_attempt_at', type: 'datetime', nullable: true })
+  @Column(dateTime({ name: 'flexcube_last_attempt_at', nullable: true }))
   flexcubeLastAttemptAt: Date | null;
 
   @Column({ name: 'seq_no', type: 'integer', default: 1 })
