@@ -1,4 +1,5 @@
 import { Column, Entity, Index, PrimaryColumn } from 'typeorm';
+import { dateTime } from '../column-types';
 
 /** ORM mapping for table webhook_event (callback audit). Internal to the persistence module. */
 @Entity('webhook_event')
@@ -8,7 +9,7 @@ export class WebhookEventEntity {
   @PrimaryColumn({ name: 'event_id', type: 'varchar', length: 36 })
   eventId: string;
 
-  @Column({ name: 'received_at', type: 'datetime' })
+  @Column(dateTime({ name: 'received_at' }))
   receivedAt: Date;
 
   @Column({ name: 'system_id', type: 'varchar', length: 100, nullable: true })
@@ -35,6 +36,6 @@ export class WebhookEventEntity {
   @Column({ name: 'kyc_case_internal_id', type: 'varchar', length: 36, nullable: true })
   kycCaseInternalId: string | null;
 
-  @Column({ name: 'processed_at', type: 'datetime', nullable: true })
+  @Column(dateTime({ name: 'processed_at', nullable: true }))
   processedAt: Date | null;
 }

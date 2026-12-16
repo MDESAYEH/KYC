@@ -29,7 +29,8 @@ async function main(): Promise<void> {
       );
     }
   } finally {
-    await dataSource.destroy();
+    // A failed migration can leave a connection busy (Oracle NJS-104): report the migration's own error.
+    await dataSource.destroy().catch(() => undefined);
   }
 }
 

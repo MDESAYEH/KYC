@@ -15,7 +15,9 @@ export class TypeOrmDatabaseHealthCheck implements IDatabaseHealthCheck {
   async ping(): Promise<boolean> {
     try {
       if (!this.dataSource.isInitialized) return false;
-      await this.dataSource.query('SELECT 1');
+      await this.dataSource.query(
+        this.dataSource.options.type === 'oracle' ? 'SELECT 1 FROM DUAL' : 'SELECT 1',
+      );
       return true;
     } catch {
       return false;

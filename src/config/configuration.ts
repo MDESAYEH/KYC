@@ -131,8 +131,23 @@ export interface AppConfig {
     /** OBDX_SMS_TEXT_UNDER_REVIEW / _BLOCKED / _ACCOUNT_OPENED (drafts by default). */
     texts: { UNDER_REVIEW?: string; BLOCKED?: string; ACCOUNT_OPENED?: string };
   };
-  /** Production DB is TBD. sqlite (local dev/test only) is the only supported type for now. */
-  database: { type: string; sqlitePath: string | undefined };
+  /**
+   * The adapter's own database (cases, webhook audit, OBDX accounts, messages). `oracle` in production
+   * (bank decision 16/12/2026: its own schema on the bank's Oracle, see docs/persistence.md); `sqlite` for local
+   * development, tests and UAT1 only.
+   */
+  database: {
+    type: string;
+    sqlitePath: string | undefined;
+    /** DB_ORACLE_USER: owner of the adapter's tables (e.g. KYC_ADAPTER), never the FLEXCUBE user. */
+    oracleUser: string | undefined;
+    /** DB_ORACLE_PASSWORD. Secret. */
+    oraclePassword: string | undefined;
+    /** DB_ORACLE_CONNECT_STRING: Easy Connect, e.g. host:1521/SERVICE. */
+    oracleConnectString: string | undefined;
+    /** DB_ORACLE_POOL_MAX: connections kept by the adapter (default 5). */
+    oraclePoolMax: number | undefined;
+  };
 }
 
 const num = (v: string | undefined): number | undefined =>
@@ -231,6 +246,10 @@ export function loadConfiguration(env: NodeJS.ProcessEnv = process.env): AppConf
       sqlitePath:
         str(env.DB_SQLITE_PATH) ??
         ((env.NODE_ENV ?? 'development') === 'production' ? undefined : './var/kyc-local.sqlite'),
+      oracleUser: str(env.DB_ORACLE_USER),
+      oraclePassword: str(env.DB_ORACLE_PASSWORD),
+      oracleConnectString: str(env.DB_ORACLE_CONNECT_STRING),
+      oraclePoolMax: num(env.DB_ORACLE_POOL_MAX),
     },
   };
 }
