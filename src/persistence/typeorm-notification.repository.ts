@@ -3,8 +3,10 @@ import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { truncate } from '../common/truncate';
 import { ObdxAccountEntity } from './entities/obdx-account.entity';
+import { REVIEW_STATUSES } from './obdx-account';
 import { ObdxNotificationEntity } from './entities/obdx-notification.entity';
 import {
+  STUCK_SENDING,
   INotificationRepository,
   NewNotification,
   notificationKey,
@@ -24,6 +26,7 @@ const toDomain = (e: ObdxNotificationEntity): NotificationRecord => ({
   nextAt: e.nextAt,
   lastError: e.lastError,
   sentAt: e.sentAt,
+  updatedAt: e.updatedAt,
 });
 
 @Injectable()
@@ -34,7 +37,8 @@ export class TypeOrmNotificationRepository implements INotificationRepository {
     return this.dataSource.getRepository(ObdxNotificationEntity);
   }
 
-  async claimNew(n: NewNotification, _at: Date): Promise<boolean> {
+  // updated_at is set from the adapter's clock (not the database default) so the stuck check compares like with like
+  async claimNew(n: NewNotification, at: Date): Promise<boolean> {
     try {
       await this.repo.insert({
         notificationKey: notificationKey(n.kind, n.ref),
@@ -47,6 +51,7 @@ export class TypeOrmNotificationRepository implements INotificationRepository {
         nextAt: null,
         lastError: null,
         sentAt: null,
+        updatedAt: at,
       });
       return true;
     } catch (error) {
@@ -56,11 +61,33 @@ export class TypeOrmNotificationRepository implements INotificationRepository {
     }
   }
 
+  async hold(n: NewNotification, reason: string, at: Date): Promise<boolean> {
+    try {
+      await this.repo.insert({
+        notificationKey: notificationKey(n.kind, n.ref),
+        kind: n.kind,
+        customerNo: n.customerNo,
+        ref: n.ref,
+        channel: n.channel,
+        status: 'HELD',
+        attempts: 0,
+        nextAt: null,
+        lastError: truncate(reason, 200),
+        sentAt: null,
+        updatedAt: at,
+      });
+      return true;
+    } catch (error) {
+      if (error instanceof Error && /UNIQUE|PRIMARY|constraint/i.test(error.message)) return false;
+      throw error;
+    }
+  }
+
   async claimRetry(key: string, now: Date): Promise<boolean> {
     const res = await this.repo
       .createQueryBuilder()
       .update()
-      .set({ status: 'SENDING' })
+      .set({ status: 'SENDING', updatedAt: now })
       .where(
         'notification_key = :key AND status = :failed AND (next_at IS NULL OR next_at <= :now)',
         {
@@ -77,7 +104,13 @@ export class TypeOrmNotificationRepository implements INotificationRepository {
     await this.repo
       .createQueryBuilder()
       .update()
-      .set({ status: 'SENT', sentAt: at, nextAt: null, attempts: () => 'attempts + 1' })
+      .set({
+        status: 'SENT',
+        sentAt: at,
+        nextAt: null,
+        updatedAt: at,
+        attempts: () => 'attempts + 1',
+      })
       .where('notification_key = :key', { key })
       .execute();
   }
@@ -94,6 +127,46 @@ export class TypeOrmNotificationRepository implements INotificationRepository {
       })
       .where('notification_key = :key', { key })
       .execute();
+  }
+
+  async markUnknown(key: string, error: string, at: Date): Promise<boolean> {
+    const res = await this.repo
+      .createQueryBuilder()
+      .update()
+      .set({
+        status: 'UNKNOWN',
+        nextAt: null,
+        lastError: truncate(error, 200),
+        updatedAt: at,
+        attempts: () => 'attempts + 1',
+      })
+      .where('notification_key = :key AND status = :sending', { key, sending: 'SENDING' })
+      .execute();
+    return res.affected === 1;
+  }
+
+  async findStuckSending(before: Date, limit: number): Promise<NotificationRecord[]> {
+    const rows = await this.repo
+      .createQueryBuilder('n')
+      .where('n.status = :sending AND n.updated_at <= :before', { sending: 'SENDING', before })
+      .orderBy('n.updated_at', 'ASC')
+      .limit(limit)
+      .getMany();
+    return rows.map(toDomain);
+  }
+
+  async markStuckUnknown(key: string, before: Date, at: Date): Promise<boolean> {
+    const res = await this.repo
+      .createQueryBuilder()
+      .update()
+      .set({ status: 'UNKNOWN', nextAt: null, lastError: STUCK_SENDING, updatedAt: at })
+      .where('notification_key = :key AND status = :sending AND updated_at <= :before', {
+        key,
+        sending: 'SENDING',
+        before,
+      })
+      .execute();
+    return res.affected === 1;
   }
 
   async findRetryDue(now: Date, limit: number): Promise<NotificationRecord[]> {
@@ -117,6 +190,7 @@ export class TypeOrmNotificationRepository implements INotificationRepository {
       .getRepository(ObdxAccountEntity)
       .createQueryBuilder('a')
       .where('a.authorized_at >= :since', { since })
+      .andWhere('a.nad_status NOT IN (:...review)', { review: [...REVIEW_STATUSES] })
       .andWhere(
         `NOT EXISTS (SELECT 1 FROM obdx_notification n WHERE n.notification_key = 'ACCOUNT_OPENED:' || a.account_key)`,
       )

@@ -32,6 +32,29 @@ export function obdxNotifyConfigProblems(n: AppConfig['obdxNotify']): string[] {
   return problems;
 }
 
+/**
+ * L-6: a send still running must never be taken for an interrupted one. The stuck limit must be at least twice the
+ * longest timeout of a channel (a send that times out is followed by its result write), and a real channel must say
+ * how long a send can take. The log channel has no timeout. Names the variable only, never a value.
+ */
+export function notifyTimingProblems(
+  stuckAfterMs: number,
+  channels: { channel: string; timeoutMs?: number }[],
+): string[] {
+  const problems: string[] = [];
+  for (const c of channels) {
+    if (c.channel === 'log') continue;
+    if (c.timeoutMs === undefined || !Number.isFinite(c.timeoutMs) || c.timeoutMs <= 0) {
+      problems.push(
+        `the ${c.channel} channel must declare its timeout before OBDX_NOTIFY_STUCK_MS can be checked`,
+      );
+    } else if (stuckAfterMs < 2 * c.timeoutMs) {
+      problems.push(`OBDX_NOTIFY_STUCK_MS must be at least twice the ${c.channel} channel timeout`);
+    }
+  }
+  return problems;
+}
+
 /** The messages pass, or null when OBDX_NOTIFY_ENABLED is not true. */
 export function createObdxNotify(
   executor: IFlexcubeSqlExecutor | null,
@@ -48,16 +71,21 @@ export function createObdxNotify(
   }
   const problems = obdxNotifyConfigProblems(n);
   if (problems.length > 0) throw new ObdxNotifyConfigError(problems.join('; '));
+  const sms = new LogOnlySmsSender();
+  const mailer = new LogOnlyComplianceMailer();
+  const timing = notifyTimingProblems(n.stuckAfterMs, [sms, mailer]);
+  if (timing.length > 0) throw new ObdxNotifyConfigError(timing.join('; '));
   return new ObdxNotifyService(
     new NotifySource(executor, stagingTable, obdxMakerId),
     notifications,
-    new LogOnlySmsSender(),
-    new LogOnlyComplianceMailer(),
+    sms,
+    mailer,
     {
       since: normalizeSyncStartDate(n.since) as string,
       batchSize: n.batchSize,
       maxAttempts: n.maxAttempts,
       retryDelayMs: n.retryDelayMs,
+      stuckAfterMs: n.stuckAfterMs,
       texts: {
         UNDER_REVIEW: n.texts.UNDER_REVIEW ?? DEFAULT_SMS_TEXTS.UNDER_REVIEW,
         BLOCKED: n.texts.BLOCKED ?? DEFAULT_SMS_TEXTS.BLOCKED,

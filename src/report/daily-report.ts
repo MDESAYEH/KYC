@@ -9,6 +9,23 @@ export interface LocalReportSource {
   refusedWebhooks(since: Date): Promise<SqlRow[]>;
   /** OBDX accounts whose NAD registration gave up or failed at least once and still waits. */
   nadProblems(): Promise<SqlRow[]>;
+  /** Accounts the reconciliation found authorized in FLEXCUBE without the adapter, held for a person. */
+  reconReview(): Promise<SqlRow[]>;
+  /** Messages that may have been sent (UNKNOWN) or were given up: a person decides. */
+  notificationProblems(): Promise<SqlRow[]>;
+  /** Messages HELD (never sent automatically), with why they are held and the account's state (M-3). */
+  heldMessages(): Promise<SqlRow[]>;
+}
+
+/** What the reconciliation would find now, read only (the scan of ObdxReconcileService, nothing written). */
+export interface ReconScanReport {
+  items: {
+    candidate: { branch: string; account: string; customerNo: string };
+    decision: string;
+    reason: string;
+  }[];
+  complete: boolean;
+  incomplete: string[];
 }
 
 export interface ReportOptions {
@@ -19,6 +36,8 @@ export interface ReportOptions {
   windowHours: number;
   /** OBDX maker: the pending accounts query runs only when OBDX authorization is on (it needs the grant). */
   obdxMakerId?: string;
+  /** When the reconciliation is configured: its read-only scan (accounts never recorded, and whether it is complete). */
+  reconScan?: () => Promise<ReconScanReport>;
   maxRows: number;
   now: Date;
 }
@@ -114,12 +133,72 @@ export async function buildDailyReport(
   sections.push(
     await section(
       'NAD registrations failing or given up',
-      'REJECTED: NAD refused the data, fix it in FLEXCUBE then set nad_status back to PENDING. GAVE_UP: register by hand or fix the data. PENDING with attempts: retried automatically.',
+      'NAD_CONFLICT: NAD answered 409 but this account is not the one registered, check with NAD before any action. VERIFY_PENDING: a 409 waits for its lookup, retried automatically. REJECTED: NAD refused the data, fix it in FLEXCUBE then set nad_status back to PENDING. GAVE_UP: register by hand or fix the data. PENDING with attempts: retried automatically.',
       ['account_key', 'customer_no', 'nad_status', 'nad_attempts', 'nad_error', 'nad_at'],
       () => local.nadProblems(),
       describe,
     ),
   );
+  sections.push(
+    await section(
+      'Accounts authorized outside the adapter (reconciliation)',
+      'REVIEW_NOT_CLEAN: authorized without a valid CLEAN, check with compliance first. REVIEW_MANUAL: authorized by a person or changed since; no NAD and no SMS until reviewed. Not re-authorized.',
+      ['account_key', 'customer_no', 'nad_status', 'nad_error', 'authorized_at'],
+      () => local.reconReview(),
+      describe,
+    ),
+  );
+  sections.push(
+    await section(
+      'Messages with an unknown outcome or given up',
+      'UNKNOWN: maybe delivered, never resent automatically; check the gateway, then set status SENT, or FAILED to send it again. GAVE_UP: surely not delivered after every attempt.',
+      ['notification_key', 'customer_no', 'status', 'attempts', 'last_error', 'updated_at'],
+      () => local.notificationProblems(),
+      describe,
+    ),
+  );
+  sections.push(
+    await section(
+      'Messages held (not sent automatically)',
+      'HELD: the account was found by the reconciliation; the "account opened" SMS waits for the bank\'s late-message policy. reason = why it is held; nad_status / nad_error = the review of the account.',
+      ['notification_key', 'customer_no', 'reason', 'nad_status', 'nad_error', 'updated_at'],
+      () => local.heldMessages(),
+      describe,
+    ),
+  );
+  if (o.reconScan) {
+    const scan = o.reconScan;
+    sections.push(
+      await section(
+        'Reconciliation scan: authorized OBDX accounts the adapter never recorded',
+        'Read only, nothing written by this report. INCOMPLETE rows: the scan stopped there (business date missing, page limit, read failure): accounts after it are not listed. UNDETERMINED: history or new cannot be told (go-live business day); REVIEW_*: what the reconciliation writes when it is on.',
+        ['branch', 'account', 'customer_no', 'decision', 'reason'],
+        async () => {
+          const r = await scan();
+          return [
+            ...r.incomplete.map((x) => {
+              const [branch, ...reason] = x.split(':');
+              return {
+                branch,
+                account: '',
+                customer_no: '',
+                decision: 'INCOMPLETE',
+                reason: reason.join(':'),
+              };
+            }),
+            ...r.items.map((i) => ({
+              branch: i.candidate.branch,
+              account: i.candidate.account,
+              customer_no: i.candidate.customerNo,
+              decision: i.decision,
+              reason: i.reason,
+            })),
+          ];
+        },
+        describe,
+      ),
+    );
+  }
   return sections;
 }
 

@@ -13,16 +13,36 @@ Bank decision (Mohammed / Tarek, 14/12/2026), **OBDX customers only** (`STTM_CUS
 - Phone: the number the customer entered in OBDX, `STTM_KYC_RETAIL.MOBILE_TEL_NO` (9XXXXXXXX, sent as 09XXXXXXXX).
   None or two different numbers: the message fails (`NO_VALID_PHONE`) and is retried.
 - **Once:** each message has a row in `obdx_notification` (migration 1790000000008), written **before** it is sent.
-  A message is never sent twice, even after a crash (a `SENDING` row stays for an operator). Failures are retried
-  after `OBDX_NOTIFY_RETRY_DELAY_MS` up to `OBDX_NOTIFY_MAX_ATTEMPTS`, then `GAVE_UP`.
+  A message is never sent twice, even after a crash. See "Outcome of a send" below.
 - `OBDX_NOTIFY_SINCE` (required): decisions and authorizations before it are never announced, so turning the feature
   on does not message every old test customer.
 - **Channel:** only `log` exists. Nothing leaves the adapter: `obdx.sms.logged` (kind, number of digits, text length)
   and `obdx.complianceMail.logged` (customer, KYC, SEQ). The SMS gateway and the mail server are plugged in behind
   `ISmsSender` / `IComplianceMailer` (`src/obdx-notify/senders.ts`) once the bank gives them.
 - Texts: drafts in `DEFAULT_SMS_TEXTS`, replaced by `OBDX_SMS_TEXT_*` when the final wording is given.
-- Logs: `obdx.notify.sent`, `obdx.notify.failed`, `obdx.notify.gaveUp`, `obdx.notify.readFailed`. Never the phone number
-  nor the text.
+- Logs: `obdx.notify.sent`, `obdx.notify.failed`, `obdx.notify.gaveUp`, `obdx.notify.unknown` (error),
+  `obdx.notify.readFailed`, `obdx.notify.writeFailed`. Never the phone number nor the text.
+
+### Outcome of a send (21/12/2026)
+
+| What happened | Status | Automatic resend |
+|---|---|---|
+| Delivered | `SENT` | — |
+| Surely not delivered: no valid phone, the phone could not be read, the sender threw `SendError(code, 'NOT_SENT')` (refused before acceptance) | `FAILED`, then `GAVE_UP` after `OBDX_NOTIFY_MAX_ATTEMPTS` | yes, after `OBDX_NOTIFY_RETRY_DELAY_MS` |
+| Maybe delivered: timeout, connection lost, `SendError(code, 'UNKNOWN')`, or **any other error** from the sender | `UNKNOWN` (log `obdx.notify.unknown`, reason `SEND_OUTCOME_UNKNOWN`) | **never** |
+| Left `SENDING` longer than `OBDX_NOTIFY_STUCK_MS` (crash between claim and result, or the result could not be written) | `UNKNOWN`, `last_error = STUCK_SENDING` (reason `STUCK_SENDING`) | **never** |
+
+The gateway's sender decides `NOT_SENT` only when it is sure (for example an HTTP refusal that the gateway documents
+as "not accepted"). The stuck check runs at the start of each pass, before anything is claimed, and compares
+`updated_at` (set by the adapter's clock at each claim) with `OBDX_NOTIFY_STUCK_MS`. The service refuses to start
+when a channel other than `log` does not declare its timeout (`timeoutMs` of the sender) or when
+`OBDX_NOTIFY_STUCK_MS` is less than twice that timeout (L-6). One adapter instance only (see
+[operations-single-instance-and-rollback.md](operations-single-instance-and-rollback.md)).
+
+Resolving `UNKNOWN` (listed in the daily report): check the gateway's delivery report, then set `status = 'SENT'`
+(delivered) or `status = 'FAILED', next_at = NULL` (not delivered: sent again on the next pass). Audit trail:
+`attempts`, `last_error`, `updated_at` on the row and the `obdx.notify.*` log lines. No policy for a late message
+(an SMS for a decision that is old by the time it can be sent) until the bank decides one.
 
 ## Daily report
 
@@ -33,7 +53,12 @@ Bank decision (Mohammed / Tarek, 14/12/2026), **OBDX customers only** (`STTM_CUS
 2. PENDING older than `--pending-hours`;
 3. webhooks not applied in `--window-hours` (local database);
 4. OBDX accounts of CLEAN customers still unauthorized (when `OBDX_AUTH_ENABLED=true`);
-5. NAD registrations failing or given up.
+5. NAD registrations failing or given up;
+6. messages with an unknown outcome or given up;
+7. messages HELD (never sent automatically) with the reason and the review state of the account;
+8. when `OBDX_AUTH_ENABLED=true` and `OBDX_RECON_SINCE` / `OBDX_RECON_BUSINESS_SINCE` are set (even with the
+   reconciliation off): the reconciliation scan, read only: authorized OBDX accounts the adapter never recorded, and
+   an `INCOMPLETE` row for every branch the scan could not finish.
 
 A section that cannot be read shows its Oracle code; the others still run. To mail it every morning, e.g. a cron line
 on the server: `30 7 * * * cd /opt/KYC && node dist/tools/daily-report.js | mail -s "KYC daily report" <address>`.

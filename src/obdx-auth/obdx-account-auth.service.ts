@@ -5,6 +5,7 @@ import { IObdxAccountRepository } from '../persistence/obdx-account';
 import { FcubsIaTransportError, IFcubsIaClient } from './fcubs-ia.client';
 import { ObdxAccountSource, PendingObdxAccount } from './obdx-account.source';
 import { NadPassResult, ObdxNadService } from './obdx-nad.service';
+import { ObdxReconcileService, ReconPassResult } from './obdx-recon.service';
 
 export interface ObdxAccountAuthOptions {
   source: string;
@@ -27,6 +28,8 @@ export interface ObdxAuthPassResult {
   skipped: number;
   /** NAD step of the same pass, when OBDX_NAD_ENABLED */
   nad?: NadPassResult;
+  /** Reconciliation of the same pass, when OBDX_RECON_ENABLED and its interval has passed */
+  recon?: ReconPassResult;
 }
 
 /**
@@ -46,6 +49,8 @@ export class ObdxAccountAuthService {
     /** Every account authorized here is recorded for the follow-up steps (NAD, SMS). */
     private readonly registry: IObdxAccountRepository,
     private readonly nad: ObdxNadService | null = null,
+    /** Runs after the authorizations and before NAD, in the same pass: never beside the normal path. */
+    private readonly reconciler: ObdxReconcileService | null = null,
     private readonly now: () => number = Date.now,
   ) {}
 
@@ -69,6 +74,10 @@ export class ObdxAccountAuthService {
     }
     // an account no longer listed was authorized (here or by a branch), closed or changed: forget it
     for (const key of [...this.failures.keys()]) if (!seen.has(key)) this.failures.delete(key);
+    if (this.reconciler) {
+      const recon = await this.reconciler.runIfDue();
+      if (recon) result.recon = recon;
+    }
     if (this.nad) result.nad = await this.nad.runOnce();
     return result;
   }

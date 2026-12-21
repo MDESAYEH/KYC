@@ -8,7 +8,9 @@ import {
   IFlexcubeSqlExecutor,
 } from '../flexcube/staging/flexcube-staging';
 import { FlexcubeSyncScheduler } from '../flexcube-sync/flexcube-sync.scheduler';
+import { normalizeSyncStartDate } from '../flexcube/source/flexcube-kyc-source';
 import { IObdxAccountRepository, OBDX_ACCOUNT_REPOSITORY } from '../persistence/obdx-account';
+import { INotificationRepository, NOTIFICATION_REPOSITORY } from '../persistence/obdx-notification';
 import { PersistenceModule } from '../persistence/persistence.module';
 import { FcubsIaClient } from './fcubs-ia.client';
 import { NadDataSource, sourceColumn } from './nad-data.source';
@@ -16,6 +18,8 @@ import { NadAccountNumberFormat, NadClient } from './nad.client';
 import { ObdxAccountAuthService } from './obdx-account-auth.service';
 import { ObdxAccountSource } from './obdx-account.source';
 import { ObdxNadService } from './obdx-nad.service';
+import { ObdxReconcileService } from './obdx-recon.service';
+import { ObdxReconSource } from './obdx-recon.source';
 
 export class ObdxAuthConfigError extends Error {
   constructor(message: string) {
@@ -35,6 +39,74 @@ export function obdxAuthConfigProblems(config: AppConfig['obdxAuth']): string[] 
     problems.push('OBDX_AUTH_BRANCHES must list branch codes (comma separated, e.g. 001)');
   }
   return problems;
+}
+
+/** Every reconciliation setting problem at once, naming environment variables only, never values. */
+export function reconConfigProblems(
+  recon: AppConfig['obdxRecon'],
+  obdx: AppConfig['obdxAuth'],
+): string[] {
+  const problems: string[] = [];
+  if (!obdx.enabled) problems.push('OBDX_RECON_ENABLED=true requires OBDX_AUTH_ENABLED=true');
+  if (normalizeSyncStartDate(recon.since) === undefined) {
+    problems.push('OBDX_RECON_SINCE (go-live, ISO timestamp, database clock) is required');
+  }
+  if (!isBusinessDate(recon.businessSince)) {
+    problems.push(
+      'OBDX_RECON_BUSINESS_SINCE (go-live as a FLEXCUBE business date, YYYY-MM-DD) is required',
+    );
+  }
+  if (
+    recon.adapterCheckers.length === 0 ||
+    recon.adapterCheckers.some((u) => !/^\w{1,12}$/.test(u))
+  ) {
+    problems.push(
+      'OBDX_RECON_ADAPTER_CHECKERS (or OBDX_AUTH_USER_ID) must name the adapter FLEXCUBE user(s), comma separated',
+    );
+  }
+  if (recon.adapterCheckers.some((u) => u.toUpperCase() === obdx.makerId.toUpperCase())) {
+    problems.push(
+      'OBDX_RECON_ADAPTER_CHECKERS must not hold OBDX_AUTH_MAKER_ID: the maker is OBDX itself, never the adapter',
+    );
+  }
+  return problems;
+}
+
+const isBusinessDate = (v: string | undefined): boolean => {
+  if (!v || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return false;
+  const d = new Date(`${v}T00:00:00Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === v;
+};
+
+/** The reconciliation, or null when OBDX_RECON_ENABLED is not true. */
+export function createObdxRecon(
+  executor: IFlexcubeSqlExecutor,
+  registry: IObdxAccountRepository,
+  notifications: INotificationRepository,
+  recon: AppConfig['obdxRecon'],
+  obdx: AppConfig['obdxAuth'],
+  stagingTable: string,
+): ObdxReconcileService | null {
+  if (!recon.enabled) return null;
+  const problems = reconConfigProblems(recon, obdx);
+  if (problems.length > 0) throw new ObdxAuthConfigError(problems.join('; '));
+  return new ObdxReconcileService(
+    new ObdxReconSource(executor, stagingTable, obdx.makerId, obdx.branches),
+    registry,
+    notifications,
+    {
+      scope: {
+        since: normalizeSyncStartDate(recon.since) as string,
+        businessSince: recon.businessSince as string,
+        lookbackDays: recon.lookbackDays,
+        pageSize: recon.maxRows,
+        maxPages: recon.maxPages,
+      },
+      intervalMs: recon.intervalMs,
+      dryRun: recon.dryRun,
+      adapterCheckers: recon.adapterCheckers,
+    },
+  );
 }
 
 /** Every NAD setting problem at once, naming environment variables only, never values. */
@@ -62,6 +134,9 @@ export function nadConfigProblems(nad: AppConfig['nad'], obdx: AppConfig['obdxAu
   if (nad.accountNumberFormat !== 'full' && nad.accountNumberFormat !== 'without-branch') {
     problems.push('OBDX_NAD_ACCOUNT_NUMBER_FORMAT must be full or without-branch');
   }
+  if (!/^\d{3}$/.test(nad.institutionCode)) {
+    problems.push('NAD_INSTITUTION_CODE must be the 3-digit bank code (028 for AIIB)');
+  }
   return problems;
 }
 
@@ -85,6 +160,7 @@ export function createObdxNad(
       retryDelayMs: nad.retryDelayMs,
       accountNumberFormat: nad.accountNumberFormat as NadAccountNumberFormat,
       libyansOnly: nad.libyansOnly,
+      institutionCode: nad.institutionCode,
     },
   );
 }
@@ -96,9 +172,13 @@ export function createObdxAccountAuth(
   stagingTable: string,
   registry: IObdxAccountRepository,
   nad?: AppConfig['nad'],
+  recon?: { config: AppConfig['obdxRecon']; notifications: INotificationRepository },
 ): ObdxAccountAuthService | null {
   if (!config.enabled) {
     if (nad?.enabled) throw new ObdxAuthConfigError(nadConfigProblems(nad, config).join('; '));
+    if (recon?.config.enabled) {
+      throw new ObdxAuthConfigError(reconConfigProblems(recon.config, config).join('; '));
+    }
     return null;
   }
   if (!executor) {
@@ -122,6 +202,9 @@ export function createObdxAccountAuth(
     },
     registry,
     nad ? createObdxNad(executor, registry, nad, config) : null,
+    recon
+      ? createObdxRecon(executor, registry, recon.notifications, recon.config, config, stagingTable)
+      : null,
   );
 }
 
@@ -131,17 +214,26 @@ export function createObdxAccountAuth(
   providers: [
     {
       provide: 'OBDX_AUTH_SCHEDULER',
-      inject: [FLEXCUBE_SQL_EXECUTOR, OBDX_ACCOUNT_REPOSITORY, ConfigService],
+      inject: [
+        FLEXCUBE_SQL_EXECUTOR,
+        OBDX_ACCOUNT_REPOSITORY,
+        NOTIFICATION_REPOSITORY,
+        ConfigService,
+      ],
       useFactory: (
         executor: IFlexcubeSqlExecutor | null,
         registry: IObdxAccountRepository,
+        notifications: INotificationRepository,
         config: ConfigService,
       ) => {
         const obdx = config.getOrThrow<AppConfig['obdxAuth']>('obdxAuth');
         const nad = config.getOrThrow<AppConfig['nad']>('nad');
         const flexcube = config.getOrThrow<AppConfig['flexcube']>('flexcube');
         return new FlexcubeSyncScheduler(
-          createObdxAccountAuth(executor, obdx, flexcube.stagingTable, registry, nad),
+          createObdxAccountAuth(executor, obdx, flexcube.stagingTable, registry, nad, {
+            config: config.getOrThrow<AppConfig['obdxRecon']>('obdxRecon'),
+            notifications,
+          }),
           obdx.intervalMs,
           'obdx.auth',
         );

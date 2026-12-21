@@ -166,7 +166,7 @@ describe('OBDX account query', () => {
     ]) {
       assert.ok(binds.includes(needed), needed);
     }
-    // an unauthorized new account exists only in the maintenance log (Finexta, UAT1 00005904)
+    // an unauthorized new account exists only in the maintenance log (Finexta, UAT1 99905904)
     assert.match(sql, /FROM STTB_RECORD_LOG r/);
     assert.doesNotMatch(sql, /STTM_CUST_ACCOUNT a/);
     assert.match(sql, /r\.CHAR_FLD_2 AS CUST_AC_NO/);
@@ -211,15 +211,15 @@ describe('OBDX account query', () => {
       query: async (_sql: string, binds: SqlBinds): Promise<SqlRow[]> => {
         seen.push(binds);
         return [
-          { BRANCH_CODE: '001', CUST_AC_NO: '0010000123456 ', MOD_NO: 2, CUST_NO: '00005903' },
-          { BRANCH_CODE: '004', CUST_AC_NO: '0040000000001', MOD_NO: null, CUST_NO: '00005904' },
+          { BRANCH_CODE: '001', CUST_AC_NO: '0010000123456 ', MOD_NO: 2, CUST_NO: '99905903' },
+          { BRANCH_CODE: '004', CUST_AC_NO: '0040000000001', MOD_NO: null, CUST_NO: '99905904' },
         ];
       },
     };
     const rows = await new ObdxAccountSource(db, STAGING, 'FCATOP').findPending(5);
     assert.deepEqual(rows, [
-      { branch: '001', account: '0010000123456', modNo: 2, customerNo: '00005903' },
-      { branch: '004', account: '0040000000001', modNo: null, customerNo: '00005904' },
+      { branch: '001', account: '0010000123456', modNo: 2, customerNo: '99905903' },
+      { branch: '004', account: '0040000000001', modNo: null, customerNo: '99905904' },
     ]);
     assert.deepEqual(seen[0], {
       functionId: 'IADCUSAC',
@@ -246,7 +246,7 @@ describe('OBDX account query', () => {
 });
 
 class FakeAccounts {
-  rows = [{ branch: '001', account: 'ACC1', modNo: 1, customerNo: '00005903' }];
+  rows = [{ branch: '001', account: 'ACC1', modNo: 1, customerNo: '99905903' }];
   async findPending(): Promise<typeof this.rows> {
     return this.rows;
   }
@@ -276,7 +276,7 @@ describe('ObdxAccountAuthService', () => {
   };
   let registry: InMemoryObdxAccounts;
   const service = () =>
-    new ObdxAccountAuthService(accounts as never, client, options, registry, null, () => now);
+    new ObdxAccountAuthService(accounts as never, client, options, registry, null, null, () => now);
 
   beforeEach(() => {
     logs.clear();
@@ -295,7 +295,7 @@ describe('ObdxAccountAuthService', () => {
     assert.equal(client.requests[0].modNo, 1);
     assert.equal(logs.of('obdx.account.authorized').length, 1);
     assert.equal(registry.rows.get('001/ACC1')?.nadStatus, 'PENDING', 'recorded for NAD');
-    assert.equal(registry.rows.get('001/ACC1')?.customerNo, '00005903');
+    assert.equal(registry.rows.get('001/ACC1')?.customerNo, '99905903');
   });
 
   it('a failure waits retryDelayMs, then gives up after maxAttempts', async () => {

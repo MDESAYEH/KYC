@@ -1,16 +1,45 @@
 import { Logger } from '@nestjs/common';
 import { NotificationKind } from '../persistence/obdx-notification';
 
+/**
+ * What a failed send means for the customer:
+ *   NOT_SENT: surely not delivered (the gateway refused it before accepting it, the connection was refused before the
+ *             request was written): safe to send again, retried.
+ *   UNKNOWN:  maybe delivered (timeout after the request was written, connection lost, an answer that cannot be
+ *             read): never resent automatically, a person checks the gateway.
+ * Any other error thrown by a sender counts as UNKNOWN.
+ */
+export type SendOutcome = 'NOT_SENT' | 'UNKNOWN';
+
+export class SendError extends Error {
+  constructor(
+    /** Short code for the row and the log; never the phone number nor the text. */
+    readonly code: string,
+    readonly outcome: SendOutcome,
+  ) {
+    super(code);
+    this.name = 'SendError';
+  }
+}
+
 /** Sends one SMS. The gateway is not known yet (14/12/2026): only the log channel exists. */
 export interface ISmsSender {
   readonly channel: string;
-  /** Throws on failure; the message is then retried. */
+  /**
+   * Longest time one send may take (the gateway's HTTP timeout, retries inside the sender included). Required for a
+   * real gateway: OBDX_NOTIFY_STUCK_MS must stay well above it (see notifyTimingProblems). None for the log channel.
+   */
+  readonly timeoutMs?: number;
+  /** Throws SendError(code, 'NOT_SENT') only when the message surely did not leave; anything else is UNKNOWN. */
   send(phoneNumber: string, text: string, kind: NotificationKind): Promise<void>;
 }
 
 /** Tells compliance that a new OBDX customer waits for their decision. */
 export interface IComplianceMailer {
   readonly channel: string;
+  /** Same as ISmsSender.timeoutMs, for the mail server. */
+  readonly timeoutMs?: number;
+  /** Same rule as ISmsSender.send. */
   notifyPending(item: { customerNo: string; kycRefNo: string; seqNo: number }): Promise<void>;
 }
 

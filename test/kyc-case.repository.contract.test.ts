@@ -448,7 +448,7 @@ for (const impl of implementations) {
     });
 
     it('applyFinalStatus: a resubmission REIS answers under a new customer id takes the callback for that id', async () => {
-      // UAT1 14/12/2026: 00005863 BLOCKED as REIS customer 286, resubmitted (R) and answered as 302
+      // UAT1 14/12/2026: 99905863 BLOCKED as REIS customer 286, resubmitted (R) and answered as 302
       const c = await create();
       await repo.recordOnboardingResult(c.internalId, {
         reisOnboardingStatus: ReisOnboardingStatus.PENDING,

@@ -6,7 +6,7 @@ import {
   notificationKey,
   NotificationKind,
 } from '../persistence/obdx-notification';
-import { DEFAULT_SMS_TEXTS, IComplianceMailer, ISmsSender } from './senders';
+import { DEFAULT_SMS_TEXTS, IComplianceMailer, ISmsSender, SendError } from './senders';
 import { NotifySource } from './notify.source';
 
 export interface ObdxNotifyOptions {
@@ -16,11 +16,18 @@ export interface ObdxNotifyOptions {
   maxAttempts: number;
   retryDelayMs: number;
   texts: typeof DEFAULT_SMS_TEXTS;
+  /** A SENDING row untouched this long was interrupted (crash, lost markSent) and goes to UNKNOWN. */
+  stuckAfterMs: number;
 }
 
 export interface NotifyPassResult {
   sent: number;
+  /** surely not sent: retried, or given up */
   failed: number;
+  /** maybe sent: UNKNOWN, left for a person */
+  unknown: number;
+  /** SENDING rows found interrupted and moved to UNKNOWN */
+  stuck: number;
 }
 
 type SmsKind = keyof typeof DEFAULT_SMS_TEXTS;
@@ -30,8 +37,9 @@ type SmsKind = keyof typeof DEFAULT_SMS_TEXTS;
  *   PENDING  -> SMS "under review" + mail to compliance
  *   BLOCKED  -> SMS "missing documents, visit a branch" (also when compliance blocks after PENDING)
  *   account authorized (CLEAN) -> SMS "account opened", whatever NAD does
- * Each message once: its row is written before it is sent (see obdx-notification.ts). A failure is retried after
- * retryDelayMs up to maxAttempts. The phone number and the texts are never logged nor stored.
+ * Each message once: its row is written before it is sent (see obdx-notification.ts). A message surely not sent is
+ * retried after retryDelayMs up to maxAttempts; one that may have been sent (UNKNOWN) or whose send was interrupted
+ * is never resent automatically. The phone number and the texts are never logged nor stored.
  */
 export class ObdxNotifyService {
   private readonly logger = new Logger(ObdxNotifyService.name);
@@ -46,8 +54,15 @@ export class ObdxNotifyService {
   ) {}
 
   async runOnce(): Promise<NotifyPassResult> {
-    const result: NotifyPassResult = { sent: 0, failed: 0 };
-    const count = (ok: boolean) => (ok ? result.sent++ : result.failed++);
+    const result: NotifyPassResult = { sent: 0, failed: 0, unknown: 0, stuck: 0 };
+    const count = (o: Delivery) => {
+      if (o === 'SENT') result.sent++;
+      else if (o === 'UNKNOWN') result.unknown++;
+      else result.failed++;
+    };
+
+    // first, before anything is claimed in this pass: a SENDING row now was left by an interrupted send
+    result.stuck = await this.markStuck();
 
     for (const r of await this.phase('retries', () =>
       this.notifications.findRetryDue(new Date(this.now()), this.options.batchSize),
@@ -83,6 +98,37 @@ export class ObdxNotifyService {
     return result;
   }
 
+  private async markStuck(): Promise<number> {
+    const at = new Date(this.now());
+    const before = new Date(this.now() - this.options.stuckAfterMs);
+    let moved = 0;
+    for (const r of await this.phase('stuck', () =>
+      this.notifications.findStuckSending(before, this.options.batchSize),
+    )) {
+      try {
+        if (await this.notifications.markStuckUnknown(r.notificationKey, before, at)) {
+          moved++;
+          this.logger.error({
+            event: 'obdx.notify.unknown',
+            reason: 'STUCK_SENDING',
+            kind: r.kind,
+            customerNo: r.customerNo,
+            ref: r.ref,
+            attempts: r.attempts,
+            since: r.updatedAt.toISOString(),
+          });
+        }
+      } catch (error) {
+        this.logger.error({
+          event: 'obdx.notify.writeFailed',
+          key: r.notificationKey,
+          error: oraCode(error),
+        });
+      }
+    }
+    return moved;
+  }
+
   private async phase<T>(name: string, read: () => Promise<T[]>): Promise<T[]> {
     try {
       return await read();
@@ -97,26 +143,33 @@ export class ObdxNotifyService {
     return this.notifications.claimNew({ kind, customerNo, ref, channel }, new Date(this.now()));
   }
 
-  /** Sends one claimed message; records SENT or the failure. True when sent. */
+  /** Sends one claimed message and records the outcome. */
   private async deliver(
     kind: NotificationKind,
     customerNo: string,
     ref: string,
     previousAttempts: number,
-  ): Promise<boolean> {
+  ): Promise<Delivery> {
     const key = notificationKey(kind, ref);
     const ids = { kind, customerNo, ref };
+    let handedOver = false;
     try {
       if (kind === 'COMPLIANCE_PENDING') {
         const [kycRefNo, seq] = ref.split('#');
+        handedOver = true;
         await this.mailer.notifyPending({ customerNo, kycRefNo, seqNo: Number(seq) });
       } else {
+        // a failure before the hand-over (phone read, no valid phone) surely sent nothing
         const phone = nadPhoneNumber(await this.source.phoneOf(customerNo));
-        if (!phone) throw new NotifyError('NO_VALID_PHONE');
+        if (!phone) throw new SendError('NO_VALID_PHONE', 'NOT_SENT');
+        handedOver = true;
         await this.sms.send(phone, this.options.texts[kind as SmsKind], kind);
       }
     } catch (error) {
-      const code = error instanceof NotifyError ? error.message : oraCode(error);
+      const code = error instanceof SendError ? error.code : oraCode(error);
+      const surelyNotSent =
+        !handedOver || (error instanceof SendError && error.outcome === 'NOT_SENT');
+      if (!surelyNotSent) return this.unknown(key, code, previousAttempts, ids);
       const attempts = previousAttempts + 1;
       const nextAt =
         attempts >= this.options.maxAttempts
@@ -129,12 +182,30 @@ export class ObdxNotifyService {
         error: code,
         ...ids,
       });
-      return false;
+      return 'FAILED';
     }
+    // if this write fails the row stays SENDING and the next passes move it to UNKNOWN: never sent twice
     await this.notifications.markSent(key, new Date(this.now()));
     this.logger.log({ event: 'obdx.notify.sent', ...ids });
-    return true;
+    return 'SENT';
+  }
+
+  private async unknown(
+    key: string,
+    code: string,
+    previousAttempts: number,
+    ids: { kind: NotificationKind; customerNo: string; ref: string },
+  ): Promise<Delivery> {
+    await this.notifications.markUnknown(key, code, new Date(this.now()));
+    this.logger.error({
+      event: 'obdx.notify.unknown',
+      reason: 'SEND_OUTCOME_UNKNOWN',
+      attempt: previousAttempts + 1,
+      error: code,
+      ...ids,
+    });
+    return 'UNKNOWN';
   }
 }
 
-class NotifyError extends Error {}
+type Delivery = 'SENT' | 'FAILED' | 'UNKNOWN';

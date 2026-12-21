@@ -69,7 +69,11 @@ export interface AppConfig {
     serviceUrl: string | undefined;
     /** FCUBS_HEADER/SOURCE (OBDX_AUTH_SOURCE, default FCAT). */
     source: string;
-    /** FLEXCUBE user that authorizes (OBDX_AUTH_USER_ID): FCATOP, the OBDX maker itself (bank, 14/12/2026). */
+    /**
+     * FLEXCUBE user that authorizes (OBDX_AUTH_USER_ID). Never the OBDX maker FCATOP: FLEXCUBE refuses a maker
+     * authorizing its own record (ST-VALS-100, UAT1 14/12/2026). UAT1: TEST004 (shared with people). Production: a
+     * user dedicated to the adapter, e.g. FCATAUT (Abhilash, 14/12/2026), that nobody signs in with.
+     */
     userId: string | undefined;
     /** FCUBS_HEADER/ENTITY (OBDX_AUTH_ENTITY), optional. */
     entity: string | undefined;
@@ -108,6 +112,8 @@ export interface AppConfig {
     accountNumberFormat: string;
     /** Only Libyan customers (OBDX_NAD_LIBYANS_ONLY, default true). */
     libyansOnly: boolean;
+    /** This bank's code in NAD answers (NAD_INSTITUTION_CODE, default 028): a 409 is accepted only for it. */
+    institutionCode: string;
     batchSize: number;
     /** Attempts per account before it is left to an operator (OBDX_NAD_MAX_ATTEMPTS, default 5). */
     maxAttempts: number;
@@ -118,6 +124,32 @@ export interface AppConfig {
    * Messages of the OBDX flow (SMS to the customer, mail to compliance). Off unless OBDX_NOTIFY_ENABLED=true.
    * Only the log channel exists until the SMS gateway and the mail server are given.
    */
+  /**
+   * Reconciliation of OBDX accounts authorized in FLEXCUBE but never recorded by the adapter (lost SOAP answer,
+   * branch authorization). Off unless OBDX_RECON_ENABLED=true; dry run unless OBDX_RECON_DRY_RUN=false. Runs inside
+   * the OBDX authorization pass (needs OBDX_AUTH_ENABLED=true).
+   */
+  obdxRecon: {
+    enabled: boolean;
+    dryRun: boolean;
+    /** OBDX_RECON_INTERVAL_MS, default 900000 (15 minutes), minimum 60000. */
+    intervalMs: number;
+    /** Go-live on the DATABASE clock (OBDX_RECON_SINCE, ISO): only CLEAN decisions received since then count. */
+    since: string | undefined;
+    /** Go-live as a FLEXCUBE BUSINESS date (OBDX_RECON_BUSINESS_SINCE, YYYY-MM-DD): older accounts are never read. */
+    businessSince: string | undefined;
+    /** OBDX_RECON_LOOKBACK_DAYS, default 30 (1..366): business days looked back at each run. */
+    lookbackDays: number;
+    /** Rows per page (OBDX_RECON_MAX_ROWS, default 200, 1..1000). */
+    maxRows: number;
+    /** Pages per branch and run (OBDX_RECON_MAX_PAGES, default 50, 1..1000): reaching it leaves the run INCOMPLETE. */
+    maxPages: number;
+    /**
+     * OBDX_RECON_ADAPTER_CHECKERS (comma separated), default OBDX_AUTH_USER_ID: the adapter's own users. They only
+     * refine the review reason (ADAPTER_USER_UNPROVEN); they never prove that the adapter authorized an account.
+     */
+    adapterCheckers: string[];
+  };
   obdxNotify: {
     enabled: boolean;
     /** Decisions / authorizations before this are never announced (OBDX_NOTIFY_SINCE, ISO, database clock). */
@@ -128,6 +160,8 @@ export interface AppConfig {
     batchSize: number;
     maxAttempts: number;
     retryDelayMs: number;
+    /** OBDX_NOTIFY_STUCK_MS: a message left SENDING this long goes to UNKNOWN (default 15 min, at least 1 min). */
+    stuckAfterMs: number;
     /** OBDX_SMS_TEXT_UNDER_REVIEW / _BLOCKED / _ACCOUNT_OPENED (drafts by default). */
     texts: { UNDER_REVIEW?: string; BLOCKED?: string; ACCOUNT_OPENED?: string };
   };
@@ -207,9 +241,24 @@ export function loadConfiguration(env: NodeJS.ProcessEnv = process.env): AppConf
       phoneColumn: str(env.OBDX_NAD_PHONE_COLUMN) ?? 'STTM_KYC_RETAIL.MOBILE_TEL_NO',
       accountNumberFormat: str(env.OBDX_NAD_ACCOUNT_NUMBER_FORMAT) ?? 'full',
       libyansOnly: env.OBDX_NAD_LIBYANS_ONLY !== 'false',
+      institutionCode: str(env.NAD_INSTITUTION_CODE) ?? '028',
       batchSize: clamp(num(env.OBDX_NAD_BATCH_SIZE) ?? 20, 1, 200),
       maxAttempts: atLeast(num(env.OBDX_NAD_MAX_ATTEMPTS) ?? 5, 1),
       retryDelayMs: atLeast(num(env.OBDX_NAD_RETRY_DELAY_MS) ?? 300_000, 1_000),
+    },
+    obdxRecon: {
+      enabled: env.OBDX_RECON_ENABLED === 'true',
+      dryRun: env.OBDX_RECON_DRY_RUN !== 'false',
+      intervalMs: atLeast(num(env.OBDX_RECON_INTERVAL_MS) ?? 900_000, 60_000),
+      since: str(env.OBDX_RECON_SINCE),
+      businessSince: str(env.OBDX_RECON_BUSINESS_SINCE),
+      lookbackDays: clamp(num(env.OBDX_RECON_LOOKBACK_DAYS) ?? 30, 1, 366),
+      maxRows: clamp(num(env.OBDX_RECON_MAX_ROWS) ?? 200, 1, 1000),
+      maxPages: clamp(num(env.OBDX_RECON_MAX_PAGES) ?? 50, 1, 1000),
+      adapterCheckers: (env.OBDX_RECON_ADAPTER_CHECKERS ?? env.OBDX_AUTH_USER_ID ?? '')
+        .split(',')
+        .map((u) => u.trim())
+        .filter((u) => u.length > 0),
     },
     obdxNotify: {
       enabled: env.OBDX_NOTIFY_ENABLED === 'true',
@@ -219,6 +268,7 @@ export function loadConfiguration(env: NodeJS.ProcessEnv = process.env): AppConf
       batchSize: clamp(num(env.OBDX_NOTIFY_BATCH_SIZE) ?? 50, 1, 500),
       maxAttempts: atLeast(num(env.OBDX_NOTIFY_MAX_ATTEMPTS) ?? 3, 1),
       retryDelayMs: atLeast(num(env.OBDX_NOTIFY_RETRY_DELAY_MS) ?? 300_000, 1_000),
+      stuckAfterMs: atLeast(num(env.OBDX_NOTIFY_STUCK_MS) ?? 900_000, 60_000),
       texts: {
         UNDER_REVIEW: str(env.OBDX_SMS_TEXT_UNDER_REVIEW),
         BLOCKED: str(env.OBDX_SMS_TEXT_BLOCKED),

@@ -8,6 +8,7 @@ import {
   StagingSubmissionRepository,
 } from '../flexcube/staging/staging-submission.repository';
 import { NadDataSource } from '../obdx-auth/nad-data.source';
+import { ObdxReconSource } from '../obdx-auth/obdx-recon.source';
 import { ObdxAccountSource } from '../obdx-auth/obdx-account.source';
 import { ReisFinalStatus } from '../reis/reis-status';
 import { failedSubmissionsSql, longPendingSql } from '../report/daily-report.queries';
@@ -169,6 +170,23 @@ export async function collectSqlCatalog(opts: CatalogOptions): Promise<CatalogEn
       opts.obdxAuth.branches ?? [],
     );
     await step('obdx.findPending', () => obdx.findPending(1));
+    // parsed even while the reconciliation is off, so its SQL is checked before it is turned on
+    const recon = new ObdxReconSource(
+      rec,
+      opts.stagingTable,
+      opts.obdxAuth.makerId,
+      opts.obdxAuth.branches ?? [],
+    );
+    await step('obdx.recon.businessDates', () => recon.businessDates());
+    await step('obdx.recon.page', () =>
+      recon.page({
+        branch: '001',
+        windowStart: '2026-01-01',
+        since: '2026-01-01T00:00:00',
+        afterAccount: null,
+        pageSize: 1,
+      }),
+    );
   }
   if (opts.obdxNotify) {
     const notify = new NotifySource(rec, opts.stagingTable, opts.obdxNotify.makerId);

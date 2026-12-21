@@ -39,7 +39,7 @@ describe('daily report', () => {
         if (sql.includes('HOURS_WAITING')) {
           return [
             {
-              CUSTOMER_NO: '00005863',
+              CUSTOMER_NO: '99905863',
               KYC_REF_NO: 'K1',
               SEQ_NO: 2,
               RES_DATE: new Date('2026-12-08T08:59:33Z'),
@@ -51,7 +51,7 @@ describe('daily report', () => {
           throw new Error('ORA-00942: table or view does not exist');
         return [
           {
-            CUSTOMER_NO: '00005827',
+            CUSTOMER_NO: '99905827',
             KYC_REF_NO: 'K2',
             SEQ_NO: 1,
             RES_DATE: null,
@@ -76,6 +76,9 @@ describe('daily report', () => {
         ];
       },
       nadProblems: async () => [],
+      reconReview: async () => [],
+      notificationProblems: async () => [],
+      heldMessages: async () => [],
     };
     const sections = await buildDailyReport(
       flexcube,
@@ -90,7 +93,7 @@ describe('daily report', () => {
       },
       (e) => (e instanceof Error ? (e.message.match(/ORA-\d+/)?.[0] ?? 'ERR') : 'ERR'),
     );
-    assert.equal(sections.length, 5);
+    assert.equal(sections.length, 8);
     assert.deepEqual(calls[0], {
       validationMarker: '"stage":"VALIDATION"',
       dataKind: 'DATA',
@@ -106,9 +109,9 @@ describe('daily report', () => {
     assert.match(text, /# KYC adapter - daily report \(2026-12-15 07:00:00 UTC\)/);
     assert.match(
       text,
-      /\| 00005827 \| K2 \| 1 \| {2}\| DATA \| Invalid value for FIRST_NAME \/ x \|/,
+      /\| 99905827 \| K2 \| 1 \| {2}\| DATA \| Invalid value for FIRST_NAME \/ x \|/,
     );
-    assert.match(text, /\| 00005863 \| K1 \| 2 \| 2026-12-08 08:59:33 \| 167 \|/);
+    assert.match(text, /\| 99905863 \| K1 \| 2 \| 2026-12-08 08:59:33 \| 167 \|/);
     assert.match(
       text,
       /OBDX accounts of CLEAN customers still unauthorized: NOT READ \(ORA-00942\)/,
@@ -118,7 +121,13 @@ describe('daily report', () => {
 
   it('without OBDX authorization the account section is left out', async () => {
     const flexcube = { execute: async () => ({ rowsAffected: 0 }), query: async () => [] };
-    const local = { refusedWebhooks: async () => [], nadProblems: async () => [] };
+    const local = {
+      refusedWebhooks: async () => [],
+      nadProblems: async () => [],
+      reconReview: async () => [],
+      notificationProblems: async () => [],
+      heldMessages: async () => [],
+    };
     const sections = await buildDailyReport(
       flexcube,
       local,
@@ -127,7 +136,74 @@ describe('daily report', () => {
     );
     assert.deepEqual(
       sections.map((s) => s.title.split(' ')[0]),
-      ['Submissions', 'Waiting', 'Webhooks', 'NAD'],
+      ['Submissions', 'Waiting', 'Webhooks', 'NAD', 'Accounts', 'Messages', 'Messages'],
+    );
+  });
+
+  it('reconciliation scan section: INCOMPLETE first, then the accounts never recorded', async () => {
+    const flexcube = { execute: async () => ({ rowsAffected: 0 }), query: async () => [] };
+    const sections = await buildDailyReport(
+      flexcube,
+      {
+        refusedWebhooks: async () => [],
+        nadProblems: async () => [],
+        reconReview: async () => [],
+        notificationProblems: async () => [],
+        heldMessages: async () => [],
+      },
+      {
+        stagingTable: T,
+        pendingHours: 24,
+        windowHours: 24,
+        maxRows: 50,
+        now: NOW,
+        reconScan: async () => ({
+          complete: false,
+          incomplete: ['004:NO_BUSINESS_DATE', '001:READ_FAILED:ORA-03113'],
+          items: [
+            {
+              candidate: { branch: '001', account: 'A1', customerNo: 'C1' },
+              decision: 'UNDETERMINED',
+              reason: 'GO_LIVE_DAY',
+            },
+          ],
+        }),
+      },
+      () => 'ERR',
+    );
+    const scan = sections.find((s) => s.title.startsWith('Reconciliation scan'));
+    assert.deepEqual(
+      scan?.rows.map((r) => [r.branch, r.decision, r.reason]),
+      [
+        ['004', 'INCOMPLETE', 'NO_BUSINESS_DATE'],
+        ['001', 'INCOMPLETE', 'READ_FAILED:ORA-03113'],
+        ['001', 'UNDETERMINED', 'GO_LIVE_DAY'],
+      ],
+    );
+    const failing = await buildDailyReport(
+      flexcube,
+      {
+        refusedWebhooks: async () => [],
+        nadProblems: async () => [],
+        reconReview: async () => [],
+        notificationProblems: async () => [],
+        heldMessages: async () => [],
+      },
+      {
+        stagingTable: T,
+        pendingHours: 24,
+        windowHours: 24,
+        maxRows: 50,
+        now: NOW,
+        reconScan: async () => {
+          throw new Error('ORA-00942');
+        },
+      },
+      () => 'ORA-00942',
+    );
+    assert.equal(
+      failing.find((s) => s.title.startsWith('Reconciliation scan'))?.error,
+      'ORA-00942',
     );
   });
 
@@ -147,7 +223,7 @@ describe('daily report', () => {
         `INSERT INTO webhook_event (event_id, received_at, processing_result) VALUES ('e1', '2026-12-14 10:50:42.540', 'INVALID'), ('e2', '2026-12-14 10:50:47.000', 'APPLIED'), ('e3', '2026-12-01 10:00:00.000', 'INVALID')`,
       );
       await ds.query(
-        `INSERT INTO obdx_account (account_key, branch, account, customer_no, authorized_at, nad_status, nad_attempts) VALUES ('001/A', '001', 'A', 'C1', '2026-12-14', 'GAVE_UP', 5), ('001/B', '001', 'B', 'C2', '2026-12-14', 'ENROLLED', 1), ('001/C', '001', 'C', 'C3', '2026-12-14', 'PENDING', 0)`,
+        `INSERT INTO obdx_account (account_key, branch, account, customer_no, authorized_at, nad_status, nad_attempts) VALUES ('001/A', '001', 'A', 'C1', '2026-12-14', 'GAVE_UP', 5), ('001/B', '001', 'B', 'C2', '2026-12-14', 'ENROLLED', 1), ('001/C', '001', 'C', 'C3', '2026-12-14', 'PENDING', 0), ('001/D', '001', 'D', 'C4', '2026-12-14', 'REVIEW_MANUAL', 0), ('001/E', '001', 'E', 'C5', '2026-12-14', 'REVIEW_NOT_CLEAN', 0)`,
       );
       const local = localSource(ds);
       const hooks = await local.refusedWebhooks(new Date('2026-12-14T00:00:00Z'));
@@ -160,6 +236,34 @@ describe('daily report', () => {
         nad.map((n) => n.account_key),
         ['001/A'],
       );
+      assert.deepEqual(
+        (await local.reconReview()).map((n) => n.account_key),
+        ['001/E', '001/D'],
+        'the alert first',
+      );
+      await ds.query(
+        `INSERT INTO obdx_notification (notification_key, kind, customer_no, ref, channel, status, attempts) VALUES ('BLOCKED:K1#1', 'BLOCKED', 'C1', 'K1#1', 'log', 'GAVE_UP', 3), ('BLOCKED:K2#1', 'BLOCKED', 'C2', 'K2#1', 'log', 'SENT', 1), ('BLOCKED:K3#1', 'BLOCKED', 'C3', 'K3#1', 'log', 'UNKNOWN', 1)`,
+      );
+      assert.deepEqual(
+        (await local.notificationProblems()).map((n) => n.notification_key),
+        ['BLOCKED:K3#1', 'BLOCKED:K1#1'],
+        'unknown first',
+      );
+      await ds.query(
+        `INSERT INTO obdx_notification (notification_key, kind, customer_no, ref, channel, status, attempts, last_error) VALUES ('ACCOUNT_OPENED:001/D', 'ACCOUNT_OPENED', 'C4', '001/D', 'reconciliation', 'HELD', 0, 'RECON:REVIEW_MANUAL')`,
+      );
+      assert.deepEqual(await local.heldMessages(), [
+        {
+          notification_key: 'ACCOUNT_OPENED:001/D',
+          customer_no: 'C4',
+          reason: 'RECON:REVIEW_MANUAL',
+          nad_status: 'REVIEW_MANUAL',
+          nad_error: null,
+          updated_at: (
+            await ds.query(`SELECT updated_at FROM obdx_notification WHERE status = 'HELD'`)
+          )[0].updated_at,
+        },
+      ]);
     } finally {
       await ds.destroy();
     }
