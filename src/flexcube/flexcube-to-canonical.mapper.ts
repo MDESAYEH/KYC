@@ -24,7 +24,7 @@ import {
 import { FLEXCUBE_RESIDENT_PARSER, IFlexcubeResidentParser } from './flexcube-resident-parser';
 import { IFlexcubeToCanonicalMapper } from './flexcube.interfaces';
 import {
-  companyCifDashDocument,
+  relatedPartySystemId,
   KEYPERSON_TYPES,
   RELATIONSHIP_CODE_TO_REIS_ID,
 } from './related-party';
@@ -146,21 +146,20 @@ export class FlexcubeToCanonicalMapper implements IFlexcubeToCanonicalMapper {
       if (p.HAS_CUSTOM_ROW === false) {
         throw new MissingRequiredFieldError(at('STTM_KYC_CORP_KEYPERSONS_CUSTOM'));
       }
-      // Owners are recorded inside the company's KYC, without a CIF of their own (bank decision 08/12/2026):
-      // systemId = <company CIF>-<passport number> (individual) or <company CIF>-<TIN> (company).
-      const documentNo =
-        p.KYC_KEYPERSON_TYPE === 'C'
-          ? requireText(p.TIN, at('TIN'))
-          : requireText(p.PASSPORT_NUMBER, at('PASSPORT_NUMBER'));
-      const systemId = companyCifDashDocument(
-        requireText(companyCif ?? undefined, 'CUSTOMER_NO'),
-        documentNo,
-      );
-      if (seen.has(systemId)) {
-        throw new InvalidFieldValueError(
+      // systemId = the party's own identifier (Abhilash 22/12/2026): NATIONAL_ID, else PASSPORT_NUMBER; TIN for a company.
+      const cif = requireText(companyCif ?? undefined, 'CUSTOMER_NO');
+      const id = relatedPartySystemId(p);
+      if (id === undefined) {
+        throw new MissingRequiredFieldError(
           at(p.KYC_KEYPERSON_TYPE === 'C' ? 'TIN' : 'PASSPORT_NUMBER'),
-          'duplicate within the same company',
         );
+      }
+      const systemId = id.systemId;
+      if (systemId === cif.trim()) {
+        throw new InvalidFieldValueError(at(id.field), "equal to the company's own systemId");
+      }
+      if (seen.has(systemId)) {
+        throw new InvalidFieldValueError(at(id.field), 'duplicate within the same company');
       }
       seen.add(systemId);
       const common = {

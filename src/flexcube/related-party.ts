@@ -24,9 +24,26 @@ export const RELATIONSHIP_CODE_TO_REIS_ID: Readonly<Record<string, ReisRelations
 };
 
 /**
- * REIS systemId of a related party (bank decision 08/12/2026): owners are recorded inside the company's KYC and have
- * no CIF of their own, so the id is `<company CIF>-<document number>` (passport for an individual, TIN for a
- * company), both trimmed: unique per owner, stable across resends, and never equal to the company's systemId.
+ * REIS systemId of a related party (Abhilash 22/12/2026, Vneuron V1.6 recommendation): the person's own identifier,
+ * so one person who owns several companies is ONE record in REIS, screened once.
+ *  - individual: NATIONAL_ID, else PASSPORT_NUMBER;
+ *  - company: TIN.
+ * Trimmed, no company CIF prefix (the rule of 08/12/2026, `<company CIF>-<document>`, is superseded).
+ * Returns undefined when the identifier the rule needs is missing: the caller rejects, nothing is guessed.
  */
-export const companyCifDashDocument = (companyCif: string, documentNo: string): string =>
-  `${companyCif.trim()}-${documentNo.trim()}`;
+export const relatedPartySystemId = (party: {
+  KYC_KEYPERSON_TYPE: string;
+  NATIONAL_ID?: string;
+  PASSPORT_NUMBER?: string;
+  TIN?: string;
+}): { systemId: string; field: 'NATIONAL_ID' | 'PASSPORT_NUMBER' | 'TIN' } | undefined => {
+  const clean = (v?: string) => (typeof v === 'string' && v.trim() !== '' ? v.trim() : undefined);
+  if (party.KYC_KEYPERSON_TYPE === 'C') {
+    const tin = clean(party.TIN);
+    return tin === undefined ? undefined : { systemId: tin, field: 'TIN' };
+  }
+  const nationalId = clean(party.NATIONAL_ID);
+  if (nationalId !== undefined) return { systemId: nationalId, field: 'NATIONAL_ID' };
+  const passport = clean(party.PASSPORT_NUMBER);
+  return passport === undefined ? undefined : { systemId: passport, field: 'PASSPORT_NUMBER' };
+};

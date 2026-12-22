@@ -10,8 +10,8 @@ interface CanonicalRelationBase {
   /** KYC_REF_NO of the parent (corporate) customer; must match the customer being sent. */
   parentKycRefNo: string;
   /**
-   * The related party's identifier, sent as the relation's systemId: `<company CIF>-<passport number>` or
-   * `<company CIF>-<TIN>` (companyCifDashDocument, flexcube/related-party.ts; bank decision 08/12/2026).
+   * The related party's own identifier, sent as the relation's systemId: NATIONAL_ID, else PASSPORT_NUMBER; TIN for
+   * a company (relatedPartySystemId, flexcube/related-party.ts; Abhilash 22/12/2026).
    */
   systemId: string;
   relationshipId: number;

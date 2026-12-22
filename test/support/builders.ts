@@ -192,7 +192,7 @@ export function expectedCorporateReisRequest(): Record<string, unknown> {
         },
         relationshipId: 3,
         systemName: 'FLEXCUBE',
-        systemId: `${CORPORATE_CIF}-P0000002`,
+        systemId: 'P0000002',
       },
       {
         formId: 4,
@@ -204,7 +204,7 @@ export function expectedCorporateReisRequest(): Record<string, unknown> {
         },
         relationshipId: 7,
         systemName: 'FLEXCUBE',
-        systemId: `${CORPORATE_CIF}-TR-0002`,
+        systemId: 'TR-0002',
       },
     ],
   };

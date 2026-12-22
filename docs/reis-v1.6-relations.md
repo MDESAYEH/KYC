@@ -31,10 +31,15 @@ also be accepted; the adapter repeats every step (simpler, same result).
 The **plan** of the revision: the company and every related party with its data and `relationshipId` (the shape the
 transformer has always built). It is what an unchanged `R` is compared with, and what step 1 compares with.
 
+## Owner systemId (Abhilash 22/12/2026)
+
+The party's own identifier, no company CIF prefix (`relatedPartySystemId`, `src/flexcube/related-party.ts`):
+individual `NATIONAL_ID`, else `PASSPORT_NUMBER`; company `TIN`. One person owning two companies is one REIS record.
+Refused (validation, nothing sent): the identifier missing, equal to the company's own CIF, or repeated in one company.
+Owners already sent with the old `<CIF>-<document>` id: the next revision of that company finds those ids gone, ends
+the old relationships first, then sends the parties with the new id.
+
 ## Open
 
-- Owner `systemId`: still `<company CIF>-<document number>` (bank decision 08/12/2026). Vneuron recommends an id of
-  the person (national id, else document number) so that one person owning two companies is one record. Bank decision
-  pending; one function (`companyCifDashDocument`, `src/flexcube/related-party.ts`).
 - Removal date in FLEXCUBE (Abhilash).
 - A related party that is already a customer in REIS (reference only, no step 2 call): not used, owners have no CIF.

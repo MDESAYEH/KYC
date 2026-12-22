@@ -706,14 +706,14 @@ describe('KycWorkflow.submit: validation before REIS', () => {
     assert.deepEqual(s.cases.all(), []);
   });
 
-  it('owners: systemId = <company CIF>-<passport> / <company CIF>-<TIN>; a missing or repeated document is refused', async () => {
+  it('owners: systemId = own identifier (no CIF prefix): passport when no national id, TIN for a company; missing or repeated refused', async () => {
     const s = setup();
     s.reis.answer(answer(ReisOnboardingStatus.CLEAN));
     onboarded(await s.workflow.submit(corporateRequest(), { seqNo: 1 }));
     const relations = (s.reis.sent[0].payload as { relations: { systemId: string }[] }).relations;
     assert.deepEqual(
       relations.map((r) => r.systemId),
-      [`${CORPORATE_CIF}-P0000002`, `${CORPORATE_CIF}-TR-0002`],
+      ['P0000002', 'TR-0002'],
     );
 
     const cases: [string, (r: FlexcubeCustomerRequest) => void, string, string][] = [
@@ -748,6 +748,50 @@ describe('KycWorkflow.submit: validation before REIS', () => {
       assert.equal(result.code, code, name);
       assert.ok(result.message.includes(text), `${name}: ${result.message}`);
       assert.equal(t.reis.sent.length, 0, name);
+    }
+  });
+
+  it('owners: the national id comes first (Abhilash 22/12/2026); blank falls back to the passport', async () => {
+    const ids = async (change: (r: FlexcubeCustomerRequest) => void) => {
+      const s = setup();
+      s.reis.answer(answer(ReisOnboardingStatus.CLEAN));
+      const request = corporateRequest();
+      change(request);
+      onboarded(await s.workflow.submit(request, { seqNo: 1 }));
+      return s.reis.relations.map((r) => r.systemId);
+    };
+    assert.deepEqual(
+      await ids((r) => (r.corporate!.RELATED_PARTIES![0].NATIONAL_ID = ' 119800000001 ')),
+      ['119800000001', 'TR-0002'],
+    );
+    assert.deepEqual(await ids((r) => (r.corporate!.RELATED_PARTIES![0].NATIONAL_ID = '   ')), [
+      'P0000002',
+      'TR-0002',
+    ]);
+  });
+
+  it("owners: an id equal to the company's own systemId, or two owners with one national id, is refused", async () => {
+    for (const [change, text] of [
+      [
+        (r: FlexcubeCustomerRequest) => (r.corporate!.RELATED_PARTIES![1].TIN = r.CUSTOMER_NO),
+        "company's own systemId",
+      ],
+      [
+        (r: FlexcubeCustomerRequest) => {
+          const [ceo] = r.corporate!.RELATED_PARTIES!;
+          ceo.NATIONAL_ID = '119800000001';
+          r.corporate!.RELATED_PARTIES!.push({ ...ceo, KYC_ID: '9', PASSPORT_NUMBER: 'P0000009' });
+        },
+        'duplicate within the same company',
+      ],
+    ] as const) {
+      const t = setup();
+      const request = corporateRequest();
+      change(request);
+      const result = failed(await t.workflow.submit(request, { seqNo: 1 }));
+      assert.equal(result.code, 'INVALID_FIELD_VALUE');
+      assert.ok(result.message.includes(text), result.message);
+      assert.equal(t.reis.calls.length, 0);
     }
   });
 

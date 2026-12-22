@@ -22,8 +22,8 @@ import { ReisOnboardingRequest } from '../src/reis/dto';
 
 const PENDING = { status: ReisOnboardingStatus.PENDING, reisId: 1, riskCalculationId: 1 } as never;
 const plan = () => expectedCorporateReisRequest() as unknown as ReisOnboardingRequest;
-const CEO = `${CORPORATE_CIF}-P0000002`;
-const OWNER = `${CORPORATE_CIF}-TR-0002`;
+const CEO = 'P0000002';
+const OWNER = 'TR-0002';
 const TODAY = localDate(new Date());
 
 function setup() {
@@ -201,6 +201,26 @@ describe('REIS V1.6: removed relationships', () => {
     assert.ok(
       !s.reis.sent[0].payload.relations.some((r) => r.systemId === 'GONE-1'),
       'the new revision does not hold it',
+    );
+  });
+
+  it('owners sent before with the old <CIF>-<document> id: those relationships are ended, the parties sent with the new id', () => {
+    const old = previous([
+      { systemId: `${CORPORATE_CIF}-P0000002`, relationshipId: 3 },
+      { systemId: `${CORPORATE_CIF}-TR-0002`, relationshipId: 7 },
+    ]);
+    const r = removedRelations(old, plan(), '2026-05-31');
+    assert.equal(r.kind, 'REMOVED');
+    assert.deepEqual(
+      r.kind === 'REMOVED' ? r.disable.map((d) => [d.relatedSystemId, d.relationShipIds]) : [],
+      [
+        [`${CORPORATE_CIF}-P0000002`, [3]],
+        [`${CORPORATE_CIF}-TR-0002`, [7]],
+      ],
+    );
+    assert.deepEqual(
+      toV16Calls(plan()).relations.map((x) => x.systemId),
+      ['P0000002', 'TR-0002'],
     );
   });
 
