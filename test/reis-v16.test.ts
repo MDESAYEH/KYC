@@ -264,6 +264,38 @@ describe('REIS V1.6: removed relationships', () => {
     );
   });
 
+  it('the disable call names owner and party exactly as the previous revision sent them (REIS is case-sensitive)', () => {
+    // a revision answered before 08/12/2026: systemName "Flexcube", old related id rule
+    const old = JSON.stringify({
+      ...plan(),
+      systemName: 'Flexcube',
+      relations: [
+        { systemName: 'Flexcube', systemId: 'KYC1-KYC1', relationshipId: 7, formId: 4, items: {} },
+      ],
+    });
+    const r = removedRelations(old, plan(), '2026-05-31');
+    assert.equal(r.kind, 'REMOVED');
+    assert.deepEqual(r.kind === 'REMOVED' ? r.disable : [], [
+      {
+        comment: 'Disable relation from FLEXCUBE system',
+        ownerSystemId: CORPORATE_CIF,
+        ownerSystemName: 'Flexcube',
+        relatedSystemId: 'KYC1-KYC1',
+        relatedSystemName: 'Flexcube',
+        relationEndDate: '2026-05-31',
+        relationShipIds: [7],
+      },
+    ]);
+    // a relation stored without systemName: the owner's
+    const noName = JSON.stringify({
+      ...plan(),
+      systemName: 'Flexcube',
+      relations: [{ systemId: 'KYC1-KYC1', relationshipId: 7, formId: 4, items: {} }],
+    });
+    const n = removedRelations(noName, plan(), '2026-05-31');
+    assert.equal(n.kind === 'REMOVED' ? n.disable[0].relatedSystemName : '', 'Flexcube');
+  });
+
   it('a relationship type removed from a party that stays: only that type is ended', () => {
     const r = removedRelations(
       previous([
