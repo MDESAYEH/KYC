@@ -144,6 +144,31 @@ describe('REIS V1.6: the calls', () => {
   });
 });
 
+describe('REIS V1.6: a resend carries the same identities (REIS updates, never duplicates)', () => {
+  beforeEach(() => logs.clear());
+
+  it('after an uncertain send: same systemName and systemId for the company, each party and each reference', async () => {
+    const s = setup();
+    s.reis.answer(new ReisTimeoutError('searchOnboardCustomer', 30000), PENDING);
+    await s.workflow.submit(corporateRequest(), { seqNo: 1 });
+    await s.workflow.submit(corporateRequest(), { seqNo: 1 });
+
+    const ids = (p: { systemName: string; systemId: string }) => `${p.systemName}|${p.systemId}`;
+    const [first, second] = s.reis.sent.map((c) => c.payload);
+    assert.equal(ids(first), ids(second));
+    assert.equal(first.systemName, 'FLEXCUBE');
+    assert.deepEqual(second.relations, first.relations, 'references identical');
+    const half = s.reis.relations.length / 2;
+    assert.deepEqual(
+      s.reis.relations.slice(half).map(ids),
+      s.reis.relations.slice(0, half).map(ids),
+    );
+    // every reference points at a party sent in the same pass
+    const sentParties = new Set(s.reis.relations.slice(half).map(ids));
+    for (const ref of second.relations ?? []) assert.ok(sentParties.has(ids(ref)));
+  });
+});
+
 describe('REIS V1.6: removed relationships', () => {
   beforeEach(() => logs.clear());
 
