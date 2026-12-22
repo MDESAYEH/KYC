@@ -409,7 +409,7 @@ export class TriggerSyncService {
         .fail(key, { error: code.slice(0, 60), stage: 'VALIDATION' })
         .catch(() => false);
     }
-    await this.markError(work);
+    await this.markError(work, progress.picked || work.picked);
     return { outcome: 'failed', technical: false };
   }
 
@@ -512,7 +512,7 @@ export class TriggerSyncService {
           request: result.reisRequest,
           response,
         });
-        await this.markError(work);
+        await this.markError(work, true);
         return 'failed';
       }
       case 'DUPLICATE': {
@@ -521,7 +521,7 @@ export class TriggerSyncService {
             status: StagingProcessStatus.ERROR,
             response: { duplicate: result.reason },
           });
-          await this.markError(work);
+          await this.markError(work, true);
           return 'failed';
         }
         // REIS already answered this revision (the staging row was recreated): restore its answer from the case.
@@ -567,7 +567,8 @@ export class TriggerSyncService {
       request: attempt.request,
       response: { ...attempt.response, attempts: work.retryCount + 1 },
     });
-    await this.markError(work);
+    // only called once the trigger is P (submit step, or the answer of a submission)
+    await this.markError(work, true);
     return 'failed';
   }
 
@@ -579,11 +580,12 @@ export class TriggerSyncService {
       seqNo: work.seqNo,
       reason,
     });
-    await this.markError(work);
+    await this.markError(work, work.picked);
     return { outcome: 'failed', technical: false };
   }
 
-  private async markError(work: TriggerWork): Promise<void> {
-    await this.triggers.markError(work).catch(() => false);
+  /** `picked`: the trigger is P because of this work item (this pass, or an earlier one for a retry). */
+  private async markError(work: TriggerWork, picked: boolean): Promise<void> {
+    await this.triggers.markError(work, picked).catch(() => false);
   }
 }

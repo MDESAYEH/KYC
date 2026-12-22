@@ -307,9 +307,9 @@ export class FakeTriggerSource implements TriggerPort {
     );
   }
 
-  markError(work: TriggerWork): Promise<boolean> {
-    return this.db.run('trigger.markError', [work], () =>
-      this.move(work, [work.revaluation ? 'R' : 'U', 'P'], 'E'),
+  markError(work: TriggerWork, picked: boolean): Promise<boolean> {
+    return this.db.run('trigger.markError', [work, picked], () =>
+      this.move(work, [picked ? 'P' : work.recheck ? 'E' : work.revaluation ? 'R' : 'U'], 'E'),
     );
   }
 

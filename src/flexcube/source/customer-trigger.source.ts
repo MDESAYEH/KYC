@@ -188,11 +188,15 @@ export const markPickedSql = `UPDATE ${customerTriggerTable} t
     SET READY_TO_SCAN = :pickedStatus
   WHERE t.CUSTOMER_NO = :customerNo AND t.KYC_REF_NO = :kycRefNo AND t.READY_TO_SCAN = :readyStatus`;
 
-/** The trigger this work item started from (U / R) or P -> E; an R or U FCUBS set meanwhile is not touched. */
+/**
+ * -> E, only from the letter this work item holds: P once it picked the trigger, else the letter it started from
+ * (U / R / E). A U or R that FCUBS set meanwhile is a NEW request and is never turned into E (an R set again while an
+ * R was being sent used to match :readyStatus and was lost).
+ */
 export const markErrorSql = `UPDATE ${customerTriggerTable} t
     SET READY_TO_SCAN = :errorStatus
   WHERE t.CUSTOMER_NO = :customerNo AND t.KYC_REF_NO = :kycRefNo
-    AND t.READY_TO_SCAN IN (:readyStatus, :pickedStatus)`;
+    AND t.READY_TO_SCAN = :heldStatus`;
 
 /**
  * Time of the latest send to REIS (database clock), and KYC_CREATION_TIME from STTM_KYC_MASTER.MAKER_DT_STAMP when
@@ -354,13 +358,13 @@ export class CustomerTriggerSource {
   }
 
   /** U / R / P -> E. A trigger FCUBS set to a newer U / R meanwhile is not touched. */
-  async markError(work: TriggerWork): Promise<boolean> {
+  /** `picked`: this pass (or an earlier one, for a retry) moved the trigger to P. */
+  async markError(work: TriggerWork, picked: boolean): Promise<boolean> {
     const { rowsAffected } = await this.db.execute(markErrorSql, {
       errorStatus: TRIGGER_ERROR,
       customerNo: work.customerNo,
       kycRefNo: work.kycRefNo,
-      readyStatus: work.revaluation ? TRIGGER_REVALUE : TRIGGER_READY,
-      pickedStatus: TRIGGER_PICKED,
+      heldStatus: picked ? TRIGGER_PICKED : startingTrigger(work),
     });
     return rowsAffected === 1;
   }

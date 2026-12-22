@@ -1241,6 +1241,34 @@ describe('TriggerSyncService: revaluation (trigger R)', () => {
     }
   });
 
+  it('fix: an R set again by FCUBS while an R is sent is not lost when that send fails (it stays R)', async () => {
+    for (const result of [
+      failed(KycRequestStatus.FAILED_PERMANENT, 'REIS_ONBOARDING_HTTP_ERROR'),
+      failed(KycRequestStatus.VALIDATION_FAILED, 'MISSING_FIELD', 'VALIDATION'),
+    ]) {
+      const s = setup();
+      sentClean(s);
+      s.workflow.willReturn(result);
+      const submit = s.workflow.submit.bind(s.workflow);
+      s.workflow.submit = async (request, options) => {
+        const t = s.db.triggers.get(CIF);
+        if (t) t.readyToScan = 'R'; // FCUBS: a new revaluation while this one is with REIS
+        return submit(request, options);
+      };
+      await s.service.runOnce();
+      assert.equal(s.db.trigger(CIF), 'R', result.outcome === 'FAILED' ? result.code : '');
+      assert.equal(s.db.row(KYC_REF, 2)?.status, 'E', 'the failed revision itself is closed');
+    }
+  });
+
+  it('a failed R with no new signal meanwhile: the trigger goes to E as before', async () => {
+    const s = setup();
+    sentClean(s);
+    s.workflow.willReturn(failed(KycRequestStatus.FAILED_PERMANENT, 'REIS_ONBOARDING_HTTP_ERROR'));
+    await s.service.runOnce();
+    assert.equal(s.db.trigger(CIF), 'E');
+  });
+
   it('revalues a BLOCKED customer too (a block can come from data entered by mistake)', async () => {
     const s = setup();
     sentClean(s);

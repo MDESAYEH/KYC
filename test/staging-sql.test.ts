@@ -610,21 +610,26 @@ describe('CustomerTriggerSource SQL and rows', () => {
     await source.markPicked({ ...w, revaluation: true });
     assert.equal(db.last.binds.readyStatus, 'R');
 
-    assert.equal(await source.markError(w), true);
+    // only from the letter the work item holds (a U / R set meanwhile by FCUBS is a new request)
+    assert.equal(await source.markError(w, true), true);
     assert.deepEqual(db.last.binds, {
       errorStatus: 'E',
       customerNo: w.customerNo,
       kycRefNo: w.kycRefNo,
-      readyStatus: 'U',
-      pickedStatus: 'P',
+      heldStatus: 'P',
     });
-    await source.markError({ ...w, revaluation: true });
-    assert.equal(db.last.binds.readyStatus, 'R');
+    assert.match(flat(db.last.sql), /AND t.READY_TO_SCAN = :heldStatus$/);
+    await source.markError(w, false);
+    assert.equal(db.last.binds.heldStatus, 'U');
+    await source.markError({ ...w, revaluation: true }, false);
+    assert.equal(db.last.binds.heldStatus, 'R');
+    await source.markError({ ...w, recheck: true }, false);
+    assert.equal(db.last.binds.heldStatus, 'E');
 
     db.rowsAffected = 2;
     assert.equal(await source.markPicked(w), false);
     db.rowsAffected = 0;
-    assert.equal(await source.markError(w), false);
+    assert.equal(await source.markError(w, true), false);
   });
 
   it('markScanTime: SCAN_TIME = SYSDATE; an empty KYC_CREATION_TIME from STTM_KYC_MASTER.MAKER_DT_STAMP', async () => {
