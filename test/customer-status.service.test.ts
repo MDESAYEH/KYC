@@ -553,3 +553,99 @@ describe('webhook security strategy and HTTP status', () => {
     });
   });
 });
+
+describe('CustomerStatusService.handle: callbacks around V1.6 and sends repeated (review 22/12/2026)', () => {
+  beforeEach(() => logs.clear());
+
+  /** V1.6 callback shape: systemId and systemName FLEXCUBE (upper case) are sent. */
+  const v16 = (over: Record<string, unknown> = {}) => callback({ systemName: 'FLEXCUBE', ...over });
+
+  it('with systemId (V1.6 shape): APPLIED on the PENDING revision', async () => {
+    const s = setup();
+    const stored = s.cases.seed(pending());
+    assert.equal((await s.call(v16())).result, 'APPLIED');
+    assert.deepEqual(s.cases.applied, [[CIF, ReisFinalStatus.CUSTOMER, 247]]);
+    assert.equal(s.cases.get(stored.internalId)?.finalStatus, ReisFinalStatus.CUSTOMER);
+    assert.equal(s.updater.updates.length, 1);
+  });
+
+  it('without systemId: found by the REIS customer id; unknown id: INVALID, nothing applied', async () => {
+    const s = setup();
+    s.cases.seed(pending());
+    const { systemId: _drop, ...noId } = v16();
+    void _drop;
+    assert.equal((await s.call(noId)).result, 'APPLIED');
+    const other = setup();
+    other.cases.seed(pending());
+    assert.equal((await other.call({ ...noId, customerId: 999 })).result, 'INVALID');
+    assert.equal(other.updater.updates.length, 0);
+  });
+
+  it('duplicate: the same decision again is DUPLICATE (200), FLEXCUBE told once', async () => {
+    const s = setup();
+    s.cases.seed(pending());
+    assert.equal((await s.call(v16())).result, 'APPLIED');
+    assert.equal((await s.call(v16())).result, 'DUPLICATE');
+    assert.equal((await s.call(v16({ systemId: undefined }))).result, 'DUPLICATE');
+    assert.equal(s.updater.updates.length, 1);
+  });
+
+  it('conflicting: another decision after one is applied is CONFLICT (409), the first stays', async () => {
+    const s = setup();
+    const stored = s.cases.seed(pending());
+    assert.equal((await s.call(v16())).result, 'APPLIED');
+    assert.equal((await s.call(v16({ status: 'BLOCKED' }))).result, 'CONFLICT');
+    assert.equal(s.cases.get(stored.internalId)?.finalStatus, ReisFinalStatus.CUSTOMER);
+    assert.equal(s.updater.updates.length, 1);
+  });
+
+  it('conflicting customer id: CUSTOMER_ID_MISMATCH (409), nothing applied', async () => {
+    const s = setup();
+    s.cases.seed(pending({ reisCustomerId: 247 }));
+    assert.equal((await s.call(v16({ customerId: 248 }))).result, 'CUSTOMER_ID_MISMATCH');
+    assert.equal(s.updater.updates.length, 0);
+  });
+
+  it('late callback during an uncertain send: 409 (REIS retries), applied once the send is answered PENDING', async () => {
+    const s = setup();
+    const stored = s.cases.seed(
+      pending({
+        internalRequestStatus: KycRequestStatus.DELIVERY_UNCERTAIN,
+        reisOnboardingStatus: null,
+      }),
+    );
+    const first = await s.call(v16());
+    assert.equal(first.result, 'RECONCILIATION_REQUIRED');
+    assert.equal(HTTP_STATUS_FOR_RESULT[first.result], 409);
+    assert.equal(s.cases.get(stored.internalId)?.finalStatus, null);
+    assert.equal(s.updater.updates.length, 0);
+
+    // the poller sends the revision again (same systemId; REIS updates, no second customer) and REIS answers PENDING
+    await s.cases.recordOnboardingResult(stored.internalId, {
+      reisOnboardingStatus: ReisOnboardingStatus.PENDING,
+      riskCalculationId: '9001',
+      reisId: '247',
+      instruction: null,
+      errorMessage: null,
+    });
+    // REIS' retry of the same callback is applied now
+    assert.equal((await s.call(v16())).result, 'APPLIED');
+    assert.equal(s.cases.get(stored.internalId)?.finalStatus, ReisFinalStatus.CUSTOMER);
+    assert.equal(s.updater.updates.length, 1);
+  });
+
+  it('late callback after an immediate CLEAN answer: INCONSISTENT_STATE (409), the CLEAN stays', async () => {
+    const s = setup();
+    const stored = s.cases.seed(
+      pending({
+        internalRequestStatus: KycRequestStatus.REIS_CLEAN,
+        reisOnboardingStatus: ReisOnboardingStatus.CLEAN,
+      }),
+    );
+    assert.equal((await s.call(v16({ status: 'BLOCKED' }))).result, 'INCONSISTENT_STATE');
+    assert.equal(
+      s.cases.get(stored.internalId)?.internalRequestStatus,
+      KycRequestStatus.REIS_CLEAN,
+    );
+  });
+});
