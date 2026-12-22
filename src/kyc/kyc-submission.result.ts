@@ -10,7 +10,9 @@ export type FailureStage =
   /** V1.6 step 1: a related party's own call */
   | 'REIS_RELATION'
   /** V1.6: ending a relationship before the new revision */
-  | 'REIS_DISABLE_RELATION';
+  | 'REIS_DISABLE_RELATION'
+  /** the CIF is already the REIS identity of another KYC in the adapter: never sent, a person decides */
+  | 'IDENTITY';
 
 /** Why an existing case was not sent again (no REIS call, nothing changed). */
 export type DuplicateReason =

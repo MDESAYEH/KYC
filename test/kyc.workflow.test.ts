@@ -386,7 +386,7 @@ describe('KycWorkflow.submit: idempotency (same revision)', () => {
     assert.equal(s.reis.sent.length, 0);
   });
 
-  it('a concurrent create loses to the winner (DUPLICATE of the winner), or rethrows if none is found', async () => {
+  it('a concurrent create loses to the winner (DUPLICATE of the winner); none found = the CIF is another KYC (IDENTITY)', async () => {
     const s = setup();
     s.cases.create = async (input) => {
       s.cases.seed(kycCase({ internalRequestStatus: S.REIS_PENDING }));
@@ -400,7 +400,9 @@ describe('KycWorkflow.submit: idempotency (same revision)', () => {
     lost.cases.create = async (input) => {
       throw new DuplicateKycCaseError(input.kycRefNo, CIF);
     };
-    await assert.rejects(lost.workflow.submit(request(), { seqNo: 1 }), DuplicateKycCaseError);
+    const conflict = failed(await lost.workflow.submit(request(), { seqNo: 1 }));
+    assert.equal(conflict.code, 'CIF_LINKED_TO_ANOTHER_KYC');
+    assert.equal(lost.reis.sent.length, 0);
   });
 });
 
@@ -981,5 +983,64 @@ describe('KycWorkflow.storedAnswer and preview', () => {
     await assert.rejects(s.workflow.preview(request(withoutBirthDate)), MissingRequiredFieldError);
     assert.deepEqual(s.cases.calls, []);
     assert.equal(s.reis.sent.length, 0);
+  });
+});
+
+describe('KycWorkflow.submit: one CIF, two KYC_REF_NO (UAT1 22/12/2026)', () => {
+  beforeEach(() => logs.clear());
+
+  it('a second KYC for a CIF already sent under another KYC: IDENTITY, permanent, REIS never called', async () => {
+    const s = setup();
+    s.reis.answer(answer(ReisOnboardingStatus.CLEAN));
+    onboarded(await s.workflow.submit(request(), { seqNo: 1 }));
+    const calls = s.reis.calls.length;
+
+    const other = request((r) => (r.KYC_REF_NO = 'KYC-T-OTHER'));
+    const result = failed(await s.workflow.submit(other, { seqNo: 1 }));
+    assert.equal(result.stage, 'IDENTITY');
+    assert.equal(result.code, 'CIF_LINKED_TO_ANOTHER_KYC');
+    assert.equal(result.persistedStatus, KycRequestStatus.FAILED_PERMANENT);
+    assert.equal(result.requestMayHaveReachedReis, false);
+    assert.equal(s.reis.calls.length, calls, 'nothing sent');
+    assert.equal(s.cases.all().length, 1, 'the first case is untouched');
+    const logged = logs.of('kyc.submission.failed')[0];
+    assert.equal(logged.kycRefNo, 'KYC-T-OTHER');
+    assert.equal(logged.seqNo, 1);
+  });
+
+  it('the same KYC with bad data: reported under its own KYC_REF_NO, no case created over the other one', async () => {
+    const s = setup();
+    s.reis.answer(answer(ReisOnboardingStatus.CLEAN));
+    onboarded(await s.workflow.submit(request(), { seqNo: 1 }));
+    const bad = request((r) => {
+      r.KYC_REF_NO = 'KYC-T-OTHER';
+      withoutBirthDate(r);
+    });
+    const result = failed(await s.workflow.submit(bad, { seqNo: 1 }));
+    assert.equal(result.stage, 'VALIDATION');
+    assert.equal(s.cases.all().length, 1);
+    assert.equal(logs.of('kyc.submission.failed')[0].kycRefNo, 'KYC-T-OTHER');
+  });
+
+  it('a rejected amendment is logged with its KYC_REF_NO and SEQ_NO, once', async () => {
+    const s = setup();
+    s.reis.answer(answer(ReisOnboardingStatus.CLEAN));
+    onboarded(await s.workflow.submit(request(), { seqNo: 1 }));
+    for (let i = 0; i < 2; i++)
+      failed(await s.workflow.submit(request(withoutBirthDate), { seqNo: 2 }));
+    const entries = logs
+      .all()
+      .filter((e) => (e.message as { event?: string })?.event === 'kyc.submission.failed');
+    assert.deepEqual(
+      entries.map((e) => [
+        (e.message as { kycRefNo?: string }).kycRefNo,
+        (e.message as { seqNo?: number }).seqNo,
+        e.level,
+      ]),
+      [
+        [KYC_REF, 2, 'warn'],
+        [KYC_REF, 2, 'debug'],
+      ],
+    );
   });
 });

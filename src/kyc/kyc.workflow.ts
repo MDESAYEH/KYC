@@ -77,6 +77,9 @@ interface Prepared {
  * - Validation / mapping errors happen before REIS is called.
  * - Logs carry the KYC reference, codes and statuses; never names, payloads or REIS free text.
  */
+/** openCase: the CIF is already the REIS identity of another KYC's case. */
+const CIF_OF_ANOTHER_KYC = Symbol('CIF_OF_ANOTHER_KYC');
+
 /** Revisions whose last failure is remembered, to log a failure that repeats unchanged only once. */
 const MAX_REMEMBERED_FAILURES = 5000;
 
@@ -132,13 +135,34 @@ export class KycWorkflow implements IKycWorkflow {
     if ('failure' in prepared) {
       if (amendment) {
         // A rejected amendment never touches the previous (closed) submission's case.
-        return { ...(await this.failure(prepared.failure, null)), kycCase: existing };
+        return {
+          ...(await this.failure(prepared.failure, null, { kycRefNo, seqNo })),
+          kycCase: existing,
+        };
       }
       return this.failBeforeReis(request, kycRefNo, seqNo, existing, prepared.failure);
     }
 
     // 3. Create (or reopen) the case.
     const opened = await this.openCase({ kycRefNo, seqNo, existing, amendment, ...prepared });
+    if (opened === CIF_OF_ANOTHER_KYC) {
+      // REIS is never called: sending would write this KYC over the other one's REIS customer
+      return {
+        ...(await this.failure(
+          {
+            stage: 'IDENTITY',
+            code: 'CIF_LINKED_TO_ANOTHER_KYC',
+            message:
+              'The CIF is already the REIS identity of another KYC_REF_NO in the adapter; nothing was sent to REIS',
+            requestMayHaveReachedReis: false,
+            persist: KycRequestStatus.FAILED_PERMANENT,
+          },
+          null,
+          { kycRefNo, seqNo },
+        )),
+        reisRequest: prepared.reisRequest,
+      };
+    }
     if ('outcome' in opened) return opened;
 
     // 4. and 5. Call REIS (V1.6: removed relationships, related parties, then the customer) and record its answer.
@@ -174,7 +198,7 @@ export class KycWorkflow implements IKycWorkflow {
   /** Creates the case, or reopens it for a retry or an amendment; a concurrent submission wins as DUPLICATE. */
   private async openCase(
     p: Prepared & { kycRefNo: string; seqNo: number; existing: KycCase | null; amendment: boolean },
-  ): Promise<KycCase | SubmissionDuplicate> {
+  ): Promise<KycCase | SubmissionDuplicate | typeof CIF_OF_ANOTHER_KYC> {
     let kycCase: KycCase;
     if (p.existing) {
       const reopened = p.amendment
@@ -193,7 +217,7 @@ export class KycWorkflow implements IKycWorkflow {
         seqNo: p.seqNo,
         reisSystemId: p.reisSystemId,
       });
-      if ('outcome' in created) return created;
+      if (created === CIF_OF_ANOTHER_KYC || 'outcome' in created) return created;
       kycCase = created;
     }
     if (!kycCase.customerNo) {
@@ -387,20 +411,27 @@ export class KycWorkflow implements IKycWorkflow {
         seqNo,
         reisSystemId,
       });
-      if ('outcome' in created) return created;
-      kycCase = created;
+      // the CIF is another KYC's REIS identity: the data failure is reported without a case of its own
+      if (created !== CIF_OF_ANOTHER_KYC) {
+        if ('outcome' in created) return created;
+        kycCase = created;
+      }
     }
-    return this.failure(classification, kycCase);
+    return this.failure(classification, kycCase, { kycRefNo, seqNo });
   }
 
   /** Creates the case; when a concurrent submission created it first, that case is the DUPLICATE answer. */
-  private async createCase(input: NewKycCase): Promise<KycCase | SubmissionDuplicate> {
+  private async createCase(
+    input: NewKycCase,
+  ): Promise<KycCase | SubmissionDuplicate | typeof CIF_OF_ANOTHER_KYC> {
     try {
       return await this.cases.create(input);
     } catch (error) {
       if (error instanceof DuplicateKycCaseError) {
         const winner = await this.cases.findByKycRefNo(input.kycRefNo);
         if (winner) return this.duplicate(winner);
+        // no case of this KYC_REF_NO: the CIF (REIS systemId) is another KYC's case
+        return CIF_OF_ANOTHER_KYC;
       }
       throw error;
     }
@@ -415,6 +446,8 @@ export class KycWorkflow implements IKycWorkflow {
   private async failure(
     c: FailureClassification,
     kycCase: KycCase | null,
+    /** the revision, for the log when no case is stored */
+    revision?: { kycRefNo?: string; seqNo?: number },
   ): Promise<SubmissionFailed> {
     let saved = kycCase;
     if (kycCase) {
@@ -436,7 +469,9 @@ export class KycWorkflow implements IKycWorkflow {
     }
     // A revision rechecked every minute with the same bad data fails the same way: logged once (warn), then at
     // debug until the failure changes, so the log shows each problem once.
-    const key = saved ? `${saved.kycRefNo}#${saved.seqNo}` : null;
+    const kycRefNo = saved?.kycRefNo ?? revision?.kycRefNo;
+    const seqNo = saved?.seqNo ?? revision?.seqNo;
+    const key = kycRefNo !== undefined ? `${kycRefNo}#${seqNo}` : null;
     const signature = `${c.code}|${c.message}`;
     const repeated = key !== null && this.lastFailure.get(key) === signature;
     if (key !== null && !repeated) {
@@ -449,8 +484,8 @@ export class KycWorkflow implements IKycWorkflow {
     this.logger[repeated ? 'debug' : 'warn']({
       event: 'kyc.submission.failed',
       repeated,
-      kycRefNo: saved?.kycRefNo,
-      seqNo: saved?.seqNo,
+      kycRefNo,
+      seqNo,
       internalId: saved?.internalId,
       stage: c.stage,
       code: c.code,
