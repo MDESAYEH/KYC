@@ -80,6 +80,16 @@ interface Prepared {
 /** Revisions whose last failure is remembered, to log a failure that repeats unchanged only once. */
 const MAX_REMEMBERED_FAILURES = 5000;
 
+/**
+ * relationEndDate of an owner removed in this revision (Abhilash 22/12/2026): the revision's date in FLEXCUBE
+ * (STTM_KYC_MASTER CHECKER_DT_STAMP, else MAKER_DT_STAMP). Today's local date only if FLEXCUBE gave none.
+ */
+export function relationEndDate(kycChangeDate: string | undefined, now: Date = new Date()): string {
+  return kycChangeDate !== undefined && /^\d{4}-\d{2}-\d{2}$/.test(kycChangeDate)
+    ? kycChangeDate
+    : localDate(now);
+}
+
 export class KycWorkflow implements IKycWorkflow {
   private readonly logger = new Logger(KycWorkflow.name);
   private readonly finalStatus: FlexcubeFinalStatusNotifier;
@@ -132,7 +142,12 @@ export class KycWorkflow implements IKycWorkflow {
     if ('outcome' in opened) return opened;
 
     // 4. and 5. Call REIS (V1.6: removed relationships, related parties, then the customer) and record its answer.
-    return this.sendToReis(opened, prepared.reisRequest, options.previousRequest);
+    return this.sendToReis(
+      opened,
+      prepared.reisRequest,
+      options.previousRequest,
+      relationEndDate(request.corporate?.KYC_CHANGE_DATE),
+    );
   }
 
   /** Mapping and transformation (systemId = CIF): the REIS request, or why it cannot be built. */
@@ -202,8 +217,9 @@ export class KycWorkflow implements IKycWorkflow {
     kycCase: KycCase,
     reisRequest: ReisOnboardingRequest,
     previousRequest: string | undefined,
+    endDate: string,
   ): Promise<KycSubmissionResult> {
-    const removed = removedRelations(previousRequest, reisRequest, localDate(new Date()));
+    const removed = removedRelations(previousRequest, reisRequest, endDate);
     if (removed.kind === 'UNREADABLE') {
       // never guess which owners left: a person looks at it
       return {

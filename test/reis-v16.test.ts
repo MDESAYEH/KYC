@@ -19,6 +19,7 @@ import { ReisHttpStatusError, ReisNetworkError, ReisTimeoutError } from '../src/
 import { localDate, removedRelations, toV16Calls } from '../src/reis/reis-v16';
 import { ReisOnboardingStatus } from '../src/reis/reis-status';
 import { ReisOnboardingRequest } from '../src/reis/dto';
+import { relationEndDate } from '../src/kyc/kyc.workflow';
 
 const PENDING = { status: ReisOnboardingStatus.PENDING, reisId: 1, riskCalculationId: 1 } as never;
 const plan = () => expectedCorporateReisRequest() as unknown as ReisOnboardingRequest;
@@ -202,6 +203,28 @@ describe('REIS V1.6: removed relationships', () => {
       !s.reis.sent[0].payload.relations.some((r) => r.systemId === 'GONE-1'),
       'the new revision does not hold it',
     );
+  });
+
+  it('relationEndDate = the revision date in FLEXCUBE (KYC_CHANGE_DATE), today only when FLEXCUBE gave none', async () => {
+    const s = setup();
+    s.reis.answer(PENDING);
+    const request = corporateRequest();
+    request.corporate!.KYC_CHANGE_DATE = '2026-05-31';
+    await s.workflow.submit(request, {
+      seqNo: 2,
+      previousRequest: previous([
+        { systemId: CEO, relationshipId: 3 },
+        { systemId: OWNER, relationshipId: 7 },
+        { systemId: 'GONE-1', relationshipId: 8 },
+      ]),
+    });
+    assert.equal(s.reis.disabled[0][0].relationEndDate, '2026-05-31');
+
+    const at = new Date(2026, 11, 22, 10);
+    assert.equal(relationEndDate('2026-05-31', at), '2026-05-31');
+    for (const bad of [undefined, '', '31/05/2026', '2026-05-31T00:00:00']) {
+      assert.equal(relationEndDate(bad, at), '2026-12-22', String(bad));
+    }
   });
 
   it('owners sent before with the old <CIF>-<document> id: those relationships are ended, the parties sent with the new id', () => {

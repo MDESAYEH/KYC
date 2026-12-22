@@ -767,6 +767,34 @@ describe('FlexcubeKycSource', () => {
     }
   });
 
+  it('load (company): the revision date from STTM_KYC_MASTER, CHECKER_DT_STAMP else MAKER_DT_STAMP', async () => {
+    const db = new RecordingSqlExecutor();
+    const source = new FlexcubeKycSource(db);
+    const load = async (row: Record<string, unknown>) => {
+      db.rows = [row];
+      const r = await source.load({ kycRefNo: 'KYC-T-0002', customerType: 'CORPORATE' });
+      return r.corporate?.KYC_CHANGE_DATE;
+    };
+    assert.equal(
+      await load({
+        KYC_CHECKER_DT_STAMP: new Date(2026, 4, 31, 15),
+        KYC_MAKER_DT_STAMP: new Date(2026, 4, 30),
+      }),
+      '2026-05-31',
+    );
+    assert.equal(
+      await load({ KYC_CHECKER_DT_STAMP: null, KYC_MAKER_DT_STAMP: new Date(2026, 4, 30) }),
+      '2026-05-30',
+    );
+    assert.equal(await load({}), undefined);
+    const sql = db.statements.find((x) => /FROM STTM_KYC_CORPORATE k/.test(x.sql))!.sql;
+    assert.match(sql, /LEFT JOIN STTM_KYC_MASTER m ON m\.KYC_REF_NO = k\.KYC_REF_NO/);
+    assert.match(
+      sql,
+      /m\.CHECKER_DT_STAMP AS KYC_CHECKER_DT_STAMP, m\.MAKER_DT_STAMP AS KYC_MAKER_DT_STAMP/,
+    );
+  });
+
   it('refreshCorporateSupport: proves the key-person type column (metadata only), caches 10 minutes, fails safe', async () => {
     const db = new RecordingSqlExecutor();
     const source = new FlexcubeKycSource(db, 'kp_type');

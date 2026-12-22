@@ -39,7 +39,13 @@ Refused (validation, nothing sent): the identifier missing, equal to the company
 Owners already sent with the old `<CIF>-<document>` id: the next revision of that company finds those ids gone, ends
 the old relationships first, then sends the parties with the new id.
 
+## relationEndDate (Abhilash 22/12/2026)
+
+The date of the revision that no longer holds the owner: `STTM_KYC_MASTER.CHECKER_DT_STAMP` (the authorized change),
+else `MAKER_DT_STAMP`, read with the company (`CORPORATE_KYC_SQL`, `KYC_CHANGE_DATE`). It is the FLEXCUBE business
+date (UAT1: 2026-05-31). It is the date of the whole revision, not of each owner. Today's local date only when
+FLEXCUBE gave none (`relationEndDate`, `src/kyc/kyc.workflow.ts`).
+
 ## Open
 
-- Removal date in FLEXCUBE (Abhilash).
 - A related party that is already a customer in REIS (reference only, no step 2 call): not used, owners have no CIF.

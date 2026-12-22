@@ -204,6 +204,7 @@ export class FlexcubeKycSource {
       FIN_INFO: r.ANNUAL_TURNOVER as number,
       TRADE_NO: text(r.TRADE_LICENCE_NO),
       RELATED_PARTIES: await this.relatedParties(kycRefNo),
+      KYC_CHANGE_DATE: oracleDate(r.KYC_CHECKER_DT_STAMP) ?? oracleDate(r.KYC_MAKER_DT_STAMP),
     } as FlexcubeCorporateDto;
     return {
       KYC_REF_NO: kycRefNo,

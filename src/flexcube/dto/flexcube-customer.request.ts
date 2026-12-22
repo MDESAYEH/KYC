@@ -88,6 +88,11 @@ export interface FlexcubeCorporateDto {
   TRADE_NO?: string;
   /** Key persons read from STTM_KYC_CORP_KEYPERSONS (absent / empty = no related parties). */
   RELATED_PARTIES?: FlexcubeRelatedPartyDto[];
+  /**
+   * Date of this KYC revision, YYYY-MM-DD (Abhilash 22/12/2026): STTM_KYC_MASTER.CHECKER_DT_STAMP (the authorized
+   * change), else MAKER_DT_STAMP. FLEXCUBE business date. Sent as relationEndDate of an owner removed in this revision.
+   */
+  KYC_CHANGE_DATE?: string;
 }
 
 export interface FlexcubeCustomerRequest {
