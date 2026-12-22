@@ -2,8 +2,10 @@ import { CanonicalKycCustomer, CanonicalRelatedPerson } from '../canonical';
 import {
   ReisCorporateOnboardingRequest,
   ReisIndividualOnboardingRequest,
-  ReisOnboardingRequest,
+  ReisCustomerCallRequest,
   ReisOnboardingResponse,
+  ReisRelationDisable,
+  ReisRelationOnboardingRequest,
 } from './dto';
 import { ReisCallContext } from './transport/reis-http.transport';
 
@@ -17,14 +19,19 @@ export interface IReisAuthClient {
 export const REIS_AUTH_CLIENT = Symbol('IReisAuthClient');
 
 /**
- * Authenticates (fresh token), then POSTs the request (relations nested inside it) to searchOnboardCustomer using
- * `x-auth-token`. Throws a ReisClientError subtype on any failure; never retries.
+ * Each call authenticates (fresh token), then POSTs with `x-auth-token`. Throws a ReisClientError subtype on any
+ * failure; never retries (the trigger poller decides).
+ *  - onboard: the customer (V1.6 step 2: its relations are references only);
+ *  - onboardRelation: one related party (V1.6 step 1); success is HTTP 200, the body is not interpreted;
+ *  - disableRelations: upsert-connexions-customer; success is HTTP 200.
  */
 export interface IReisOnboardingClient {
   onboard(
-    payload: ReisOnboardingRequest,
+    payload: ReisCustomerCallRequest,
     context?: ReisCallContext,
   ): Promise<ReisOnboardingResponse>;
+  onboardRelation(payload: ReisRelationOnboardingRequest, context?: ReisCallContext): Promise<void>;
+  disableRelations(entries: ReisRelationDisable[], context?: ReisCallContext): Promise<void>;
 }
 export const REIS_ONBOARDING_CLIENT = Symbol('IReisOnboardingClient');
 

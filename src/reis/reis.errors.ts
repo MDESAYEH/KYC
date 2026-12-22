@@ -1,6 +1,11 @@
 import { ReisHttpErrorResponseDetails } from './reis-error-response';
 
-export type ReisOperation = 'authenticate' | 'searchOnboardCustomer';
+/**
+ * searchOnboardCustomer: the customer call (formId 1 / 2). searchOnboardRelation: the same endpoint for one related
+ * party (formId 3 / 4, V1.6 step 1). disableRelations: upsert-connexions-customer (V1.6).
+ */
+export type ReisOperation =
+  'authenticate' | 'searchOnboardCustomer' | 'searchOnboardRelation' | 'disableRelations';
 
 export type ReisErrorCategory =
   | 'AUTHENTICATION'

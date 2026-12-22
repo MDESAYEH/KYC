@@ -1208,6 +1208,39 @@ describe('TriggerSyncService: revaluation (trigger R)', () => {
     assert.equal(logs.of('flexcube.trigger.item')[0].revaluation, true);
   });
 
+  it('V1.6: a company revision gets the request REIS last answered (to end removed relationships); an individual not', async () => {
+    for (const type of ['C', 'R'] as const) {
+      const s = setup();
+      s.details.corporate = true;
+      s.db.addCif(CIF, KYC_REF, { modNo: 1, trigger: 'R', type });
+      s.details.details.set(KYC_REF, detailsOf(KYC_REF));
+      s.db.addRow({
+        kycRefNo: KYC_REF,
+        seqNo: 1,
+        status: 'S',
+        request: '{"seq":1}',
+        response: '{"status":"CLEAN"}',
+        finalStatus: 'CLEAN',
+      });
+      s.db.addRow({
+        kycRefNo: KYC_REF,
+        seqNo: 2,
+        status: 'S',
+        request: '{"seq":2}',
+        response: '{"status":"CLEAN"}',
+        finalStatus: 'CLEAN',
+      });
+      s.workflow.willReturn(onboarded(ReisOnboardingStatus.CLEAN));
+      await s.service.runOnce();
+      assert.equal(s.workflow.submitted[0].seqNo, 3);
+      assert.equal(
+        s.workflow.submitted[0].previousRequest,
+        type === 'C' ? '{"seq":2}' : undefined,
+        type,
+      );
+    }
+  });
+
   it('revalues a BLOCKED customer too (a block can come from data entered by mistake)', async () => {
     const s = setup();
     sentClean(s);

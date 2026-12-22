@@ -118,6 +118,23 @@ function withReisReason(error: ReisHttpStatusError): string {
  * Messages are built from our own text; they carry no secrets or customer data.
  */
 export function classifyReisFailure(error: ReisClientError): FailureClassification {
+  const c = classifyOnboardingCall(error);
+  const step = STEPS[error.operation];
+  if (!step || c.stage !== 'REIS_ONBOARDING') return c;
+  // V1.6: a related party's call, or the disable call, before the customer call: same rules, its own stage and code
+  return { ...c, stage: step.stage, code: c.code.replace(/^REIS_ONBOARDING/, step.prefix) };
+}
+
+/** V1.6 calls made before the customer call. Their failures follow the customer call's rules (Vneuron 22/12/2026:
+ * a relation sent again is updated, never duplicated, so an uncertain one is sent again like the customer). */
+const STEPS: Partial<
+  Record<ReisClientError['operation'], { stage: FailureStage; prefix: string }>
+> = {
+  searchOnboardRelation: { stage: 'REIS_RELATION', prefix: 'REIS_RELATION' },
+  disableRelations: { stage: 'REIS_DISABLE_RELATION', prefix: 'REIS_DISABLE_RELATION' },
+};
+
+function classifyOnboardingCall(error: ReisClientError): FailureClassification {
   const message = error.message;
   if (error.operation === 'authenticate') {
     return {

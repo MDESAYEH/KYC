@@ -235,13 +235,40 @@ describe('KycWorkflow.submit: REIS answers', () => {
     assert.ok(!s.cases.calls.includes('recordFlexcubeUpdateResult'));
   });
 
-  it('corporate KYC: key persons travel as relations in the same request; grouped FIN_INFO accepted', async () => {
+  it('corporate KYC (V1.6): each key person first in its own call, then the company with references; grouped FIN_INFO accepted', async () => {
     const s = setup();
     s.reis.answer(answer(ReisOnboardingStatus.PENDING));
 
     const result = onboarded(await s.workflow.submit(corporateRequest(), { seqNo: 1 }));
 
-    assert.deepEqual(s.reis.sent[0].payload, expectedCorporateReisRequest());
+    const plan = expectedCorporateReisRequest() as { relations: Record<string, unknown>[] };
+    assert.deepEqual(
+      result.reisRequest,
+      plan,
+      'the plan with every relation is what staging keeps',
+    );
+    assert.deepEqual(
+      s.reis.calls.map((c) => c.kind),
+      ['R', 'R', 'C'],
+    );
+    assert.deepEqual(
+      s.reis.relations,
+      plan.relations.map((r) => ({
+        systemName: r.systemName,
+        systemId: r.systemId,
+        formId: r.formId,
+        items: r.items,
+      })),
+    );
+    assert.deepEqual(s.reis.sent[0].payload, {
+      ...plan,
+      relations: plan.relations.map((r) => ({
+        systemName: r.systemName,
+        systemId: r.systemId,
+        relationshipId: r.relationshipId,
+        items: {},
+      })),
+    });
     assert.equal(result.kycCase.customerType, CustomerType.CORPORATE);
     assert.equal(result.kycCase.reisSystemId, CORPORATE_CIF);
     assert.equal(result.kycCase.kycRefNo, CORPORATE_KYC_REF);

@@ -29,6 +29,7 @@ import {
   SubmissionOnboarded,
 } from './kyc-submission.result';
 import { IKycWorkflow, SubmitOptions } from './kyc.interfaces';
+import { localDate, removedRelations, toV16Calls } from '../reis/reis-v16';
 
 /** Why an existing case of the same revision is not sent again (retryable statuses are reopened instead). */
 const DUPLICATE_REASON: Partial<Record<KycRequestStatus, DuplicateReason>> = {
@@ -130,8 +131,8 @@ export class KycWorkflow implements IKycWorkflow {
     const opened = await this.openCase({ kycRefNo, seqNo, existing, amendment, ...prepared });
     if ('outcome' in opened) return opened;
 
-    // 4. and 5. Call REIS once and record its answer.
-    return this.sendToReis(opened, prepared.reisRequest);
+    // 4. and 5. Call REIS (V1.6: removed relationships, related parties, then the customer) and record its answer.
+    return this.sendToReis(opened, prepared.reisRequest, options.previousRequest);
   }
 
   /** Mapping and transformation (systemId = CIF): the REIS request, or why it cannot be built. */
@@ -186,15 +187,48 @@ export class KycWorkflow implements IKycWorkflow {
     return kycCase;
   }
 
-  /** Calls REIS once (the client authenticates afresh; retries are the poller's decision). */
+  /**
+   * REIS V1.6 (each call authenticates afresh; retries are the poller's decision):
+   *  1. relationships the previous answered revision held and this one no longer holds are ended
+   *     (upsert-connexions-customer), BEFORE the new revision (Vneuron 22/12/2026);
+   *  2. one call per related party (formId 3 / 4); HTTP 200 is enough, its status does not matter;
+   *  3. the customer, its relations by reference only.
+   * The first failure stops the sequence: the customer is never sent without all its related parties. A sequence sent
+   * again repeats every step: REIS updates a relation or a customer sent again with the same systemId, it never
+   * creates a second one (Vneuron 22/12/2026). `reisRequest` (the plan, with every relation's data) is what the
+   * staging REQUEST column keeps.
+   */
   private async sendToReis(
     kycCase: KycCase,
     reisRequest: ReisOnboardingRequest,
+    previousRequest: string | undefined,
   ): Promise<KycSubmissionResult> {
+    const removed = removedRelations(previousRequest, reisRequest, localDate(new Date()));
+    if (removed.kind === 'UNREADABLE') {
+      // never guess which owners left: a person looks at it
+      return {
+        ...(await this.failure(
+          {
+            stage: 'REIS_DISABLE_RELATION',
+            code: 'PREVIOUS_REQUEST_UNREADABLE',
+            message:
+              'The previous request of this KYC cannot be read: removed relationships are unknown',
+            requestMayHaveReachedReis: false,
+            persist: KycRequestStatus.FAILED_PERMANENT,
+          },
+          kycCase,
+        )),
+        reisRequest,
+      };
+    }
+    const calls = toV16Calls(reisRequest);
+    const context = { correlationId: kycCase.internalId };
     await this.cases.updateInternalStatus(kycCase.internalId, KycRequestStatus.SUBMITTED_TO_REIS);
     let response: ReisOnboardingResponse;
     try {
-      response = await this.reis.onboard(reisRequest, { correlationId: kycCase.internalId });
+      if (removed.kind === 'REMOVED') await this.reis.disableRelations(removed.disable, context);
+      for (const relation of calls.relations) await this.reis.onboardRelation(relation, context);
+      response = await this.reis.onboard(calls.customer, context);
     } catch (error) {
       if (error instanceof ReisClientError) {
         return { ...(await this.failure(classifyReisFailure(error), kycCase)), reisRequest };

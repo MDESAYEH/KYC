@@ -230,6 +230,22 @@ export class StagingSubmissionRepository {
     return rowsAffected;
   }
 
+  /**
+   * REQUEST of the latest revision of this KYC below `key.seqNo` that REIS answered (S), or undefined. V1.6: the
+   * relationships it held and the new revision no longer holds are ended in REIS first.
+   */
+  async lastAnsweredRequest(key: StagingKey): Promise<string | undefined> {
+    const rows = await this.db.query(
+      `SELECT s.REQUEST FROM ${this.table} s ` +
+        `WHERE s.KYC_REF_NO = :kycRefNo AND s.PROCESS_STATUS = :doneStatus AND s.REQUEST IS NOT NULL ` +
+        `AND s.SEQ_NO = (SELECT MAX(x.SEQ_NO) FROM ${this.table} x WHERE x.KYC_REF_NO = :kycRefNo ` +
+        `AND x.PROCESS_STATUS = :doneStatus AND x.REQUEST IS NOT NULL AND x.SEQ_NO < :seqNo)`,
+      { ...key, doneStatus: StagingProcessStatus.SUCCESS },
+    );
+    const value = rows[0]?.REQUEST;
+    return value === null || value === undefined ? undefined : String(value);
+  }
+
   /** The row of the revision exists and meets `condition`. */
   private async exists(
     key: StagingKey,

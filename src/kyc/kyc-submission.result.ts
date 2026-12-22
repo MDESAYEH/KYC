@@ -3,7 +3,14 @@ import { KycCase } from '../persistence/kyc-case';
 import { ReisOnboardingStatus } from '../reis/reis-status';
 
 /** Where in the flow a submission failed. */
-export type FailureStage = 'VALIDATION' | 'REIS_AUTHENTICATE' | 'REIS_ONBOARDING';
+export type FailureStage =
+  | 'VALIDATION'
+  | 'REIS_AUTHENTICATE'
+  | 'REIS_ONBOARDING'
+  /** V1.6 step 1: a related party's own call */
+  | 'REIS_RELATION'
+  /** V1.6: ending a relationship before the new revision */
+  | 'REIS_DISABLE_RELATION';
 
 /** Why an existing case was not sent again (no REIS call, nothing changed). */
 export type DuplicateReason =

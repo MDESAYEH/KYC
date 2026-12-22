@@ -30,7 +30,12 @@ import {
 } from '../../src/persistence/webhook-event';
 import { IKycCaseRepository } from '../../src/persistence/persistence.interfaces';
 import { CanonicalToReisTransformer } from '../../src/reis/canonical-to-reis.transformer';
-import { ReisOnboardingRequest, ReisOnboardingResponse } from '../../src/reis/dto';
+import {
+  ReisCustomerCallRequest,
+  ReisOnboardingResponse,
+  ReisRelationDisable,
+  ReisRelationOnboardingRequest,
+} from '../../src/reis/dto';
 import { ReisConfig } from '../../src/reis/reis.config';
 import { IReisOnboardingClient } from '../../src/reis/reis.interfaces';
 import { ReisCallContext } from '../../src/reis/transport/reis-http.transport';
@@ -38,7 +43,15 @@ import { MAPPINGS } from './builders';
 
 /** REIS onboarding client that answers from a script and records what it was sent. Never touches a network. */
 export class FakeReis implements IReisOnboardingClient {
-  readonly sent: { payload: ReisOnboardingRequest; context?: ReisCallContext }[] = [];
+  /** customer calls (V1.6 step 2) */
+  readonly sent: { payload: ReisCustomerCallRequest; context?: ReisCallContext }[] = [];
+  /** every call in order: D = disable, R = relation, C = customer */
+  readonly calls: { kind: 'D' | 'R' | 'C'; payload: unknown }[] = [];
+  readonly relations: ReisRelationOnboardingRequest[] = [];
+  readonly disabled: ReisRelationDisable[][] = [];
+  /** errors thrown by the next relation / disable calls (undefined = HTTP 200) */
+  readonly relationFailures: (Error | undefined)[] = [];
+  readonly disableFailures: (Error | undefined)[] = [];
   private readonly script: (ReisOnboardingResponse | Error)[] = [];
 
   /** Next answers, in order; an Error is thrown instead of answered. */
@@ -47,10 +60,25 @@ export class FakeReis implements IReisOnboardingClient {
     return this;
   }
 
+  async onboardRelation(payload: ReisRelationOnboardingRequest): Promise<void> {
+    this.calls.push({ kind: 'R', payload: structuredClone(payload) });
+    this.relations.push(structuredClone(payload));
+    const failure = this.relationFailures.shift();
+    if (failure) throw failure;
+  }
+
+  async disableRelations(entries: ReisRelationDisable[]): Promise<void> {
+    this.calls.push({ kind: 'D', payload: structuredClone(entries) });
+    this.disabled.push(structuredClone(entries));
+    const failure = this.disableFailures.shift();
+    if (failure) throw failure;
+  }
+
   async onboard(
-    payload: ReisOnboardingRequest,
+    payload: ReisCustomerCallRequest,
     context?: ReisCallContext,
   ): Promise<ReisOnboardingResponse> {
+    this.calls.push({ kind: 'C', payload: structuredClone(payload) });
     this.sent.push({ payload: structuredClone(payload), context });
     const next = this.script.shift();
     if (next === undefined) throw new Error('FakeReis: no answer scripted for this call');
@@ -72,7 +100,11 @@ export class RecordingStatusUpdater implements IFlexcubeStatusUpdater {
 
 /** IKycWorkflow whose submit answers come from a script (for the poller tests). */
 export class ScriptedWorkflow implements IKycWorkflow {
-  readonly submitted: { request: FlexcubeCustomerRequest; seqNo: number }[] = [];
+  readonly submitted: {
+    request: FlexcubeCustomerRequest;
+    seqNo: number;
+    previousRequest?: string;
+  }[] = [];
   readonly previewed: FlexcubeCustomerRequest[] = [];
   /** storedAnswer() per `${kycRefNo}#${seqNo}`. */
   readonly answers = new Map<string, object>();
@@ -87,7 +119,13 @@ export class ScriptedWorkflow implements IKycWorkflow {
 
   async submit(request: FlexcubeCustomerRequest, options: SubmitOptions) {
     this.onCall('workflow.submit');
-    this.submitted.push({ request: structuredClone(request), seqNo: options.seqNo });
+    this.submitted.push({
+      request: structuredClone(request),
+      seqNo: options.seqNo,
+      ...(options.previousRequest !== undefined
+        ? { previousRequest: options.previousRequest }
+        : {}),
+    });
     const next = this.script.shift();
     if (next === undefined) throw new Error('ScriptedWorkflow: no result scripted');
     if (next instanceof Error) throw next;

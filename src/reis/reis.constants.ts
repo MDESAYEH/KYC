@@ -16,4 +16,6 @@ export const REIS_HEADERS = {
 export const REIS_PATHS = {
   authenticate: '/xauth/authenticate/',
   searchOnboardCustomer: '/onboarding/v2/searchOnboardCustomer',
+  /** V1.6: ends a relationship (relationEndDate). */
+  upsertConnexionsCustomer: '/customers/v1/upsert-connexions-customer',
 } as const;

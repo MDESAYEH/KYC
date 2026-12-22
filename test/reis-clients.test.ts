@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { beforeEach, describe, it } from 'node:test';
 import { logs } from './support/logs';
-import { ReisOnboardingRequest } from '../src/reis/dto';
+import { ReisCustomerCallRequest } from '../src/reis/dto';
 import { ReisAuthClient } from '../src/reis/reis-auth.client';
 import { ReisOnboardingClient } from '../src/reis/reis-onboarding.client';
 import { ReisConfig } from '../src/reis/reis.config';
@@ -73,7 +73,7 @@ const PAYLOAD = {
   formId: 1,
   items: { entity_type: 'PP' },
   relations: [],
-} as unknown as ReisOnboardingRequest;
+} as unknown as ReisCustomerCallRequest;
 
 function setup() {
   const transport = new ScriptedTransport();
@@ -204,6 +204,70 @@ describe('ReisOnboardingClient', () => {
       });
       return true;
     });
+  });
+
+  it('V1.6 relation call: same endpoint, its own token, HTTP 200 is enough (the body is not read)', async () => {
+    const s = setup();
+    s.transport.answer(json(200, { token: 'tok-r' }), json(200, 'not json at all', 'text/plain'));
+    const relation = {
+      systemName: 'FLEXCUBE',
+      systemId: '99905818-P1',
+      formId: 3 as const,
+      items: { entity_type: 'PP' },
+    } as never;
+    await s.onboarding.onboardRelation(relation, { correlationId: 'c-r' });
+    assert.deepEqual(
+      s.transport.calls.map((c) => [c.operation, c.path, c.headers]),
+      [
+        ['authenticate', REIS_PATHS.authenticate, {}],
+        ['searchOnboardRelation', REIS_PATHS.searchOnboardCustomer, { 'x-auth-token': 'tok-r' }],
+      ],
+    );
+    assert.equal(s.transport.calls[1].body, relation);
+    assert.ok(!logs.text().includes('tok-r'));
+  });
+
+  it('V1.6 relation call refused (422): ReisHttpStatusError of searchOnboardRelation', async () => {
+    const s = setup();
+    s.transport.answer(json(200, { token: 't' }), json(422, { errorCode: 'E1' }));
+    await assert.rejects(
+      s.onboarding.onboardRelation({
+        systemName: 'F',
+        systemId: 'x',
+        formId: 4,
+        items: {},
+      } as never),
+      (error) => {
+        assert.ok(error instanceof ReisHttpStatusError);
+        assert.equal(error.operation, 'searchOnboardRelation');
+        return true;
+      },
+    );
+  });
+
+  it('V1.6 disable call: upsert-connexions-customer with the list, HTTP 200 is enough', async () => {
+    const s = setup();
+    s.transport.answer(json(200, { token: 'tok-d' }), json(200, ''));
+    const entries = [
+      {
+        comment: 'Disable relation from FLEXCUBE system',
+        ownerSystemId: '99905818',
+        ownerSystemName: 'FLEXCUBE',
+        relatedSystemId: '99905818-P1',
+        relatedSystemName: 'FLEXCUBE',
+        relationEndDate: '2026-12-22',
+        relationShipIds: [7],
+      },
+    ];
+    await s.onboarding.disableRelations(entries);
+    assert.deepEqual(
+      s.transport.calls.map((c) => [c.operation, c.path]),
+      [
+        ['authenticate', REIS_PATHS.authenticate],
+        ['disableRelations', '/customers/v1/upsert-connexions-customer'],
+      ],
+    );
+    assert.equal(s.transport.calls[1].body, entries);
   });
 
   it('an authentication failure stops before the onboarding call', async () => {

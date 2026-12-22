@@ -128,6 +128,7 @@ export async function collectSqlCatalog(opts: CatalogOptions): Promise<CatalogEn
   await step('staging.markPendingAnswer', () => repo.markPendingAnswer(key));
   await step('staging.repairDuplicateResponse', () => repo.repairDuplicateResponse(key, {}));
   await step('staging.reclaimFailed', () => repo.reclaimFailed(key));
+  await step('staging.lastAnsweredRequest', () => repo.lastAnsweredRequest(key));
   await step('staging.unclaimFailed', () => repo.unclaimFailed(key));
   await step('staging.scheduleRetry', () => repo.scheduleRetry(key, { request: {}, response: {} }));
   await step('staging.scheduleRetry (response only)', () =>

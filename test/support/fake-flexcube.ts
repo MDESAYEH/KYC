@@ -384,6 +384,7 @@ type StagingPort = Pick<
   | 'complete'
   | 'fail'
   | 'recoverStale'
+  | 'lastAnsweredRequest'
 >;
 type CompleteOutcome = Parameters<StagingSubmissionRepository['complete']>[1];
 
@@ -507,6 +508,16 @@ export class FakeStaging implements StagingPort {
       row.response = JSON.stringify(response);
       row.resDate = this.db.tick();
       return true;
+    });
+  }
+
+  lastAnsweredRequest(key: StagingKey): Promise<string | undefined> {
+    return this.db.run('staging.lastAnsweredRequest', [key], () => {
+      const answered = this.db
+        .rowsOf(key.kycRefNo)
+        .filter((r) => r.status === 'S' && r.request !== null && r.seqNo < key.seqNo)
+        .sort((a, b) => b.seqNo - a.seqNo);
+      return answered[0]?.request ?? undefined;
     });
   }
 

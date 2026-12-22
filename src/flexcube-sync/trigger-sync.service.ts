@@ -308,8 +308,16 @@ export class TriggerSyncService {
 
     if (this.options.scanTimeEnabled) await this.markScanTime(work, runId);
 
+    // V1.6: the relationships a company's previous answered revision held (read before REIS is called: a database
+    // failure here is a technical one, nothing was sent)
+    const previousRequest =
+      work.customerType === 'CORPORATE' ? await this.staging.lastAnsweredRequest(key) : undefined;
+
     progress.step = 'submit';
-    const result = await this.workflow.submit(request, { seqNo: work.seqNo });
+    const result = await this.workflow.submit(request, {
+      seqNo: work.seqNo,
+      ...(previousRequest !== undefined ? { previousRequest } : {}),
+    });
     progress.step = 'complete';
     return { outcome: await this.record(work, key, result), technical: false };
   }

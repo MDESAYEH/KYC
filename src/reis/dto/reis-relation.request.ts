@@ -87,3 +87,34 @@ export interface ReisCorporateRelationEntry {
 }
 
 export type ReisRelationEntry = ReisIndividualRelationEntry | ReisCorporateRelationEntry;
+
+/**
+ * V1.6 step 1: one searchOnboardCustomer call per related party, BEFORE the customer. Its own systemId; HTTP 200
+ * means REIS created (or updated) the relation, whatever status it returns (Vneuron, 22/12/2026).
+ */
+export interface ReisRelationOnboardingRequest {
+  systemName: string;
+  systemId: string;
+  formId: 3 | 4;
+  items: ReisIndividualRelationItems | ReisCorporateRelationItems;
+}
+
+/** V1.6 step 2: the related party inside the customer call, by reference only. */
+export interface ReisRelationReference {
+  systemName: string;
+  systemId: string;
+  relationshipId: ReisRelationshipId;
+  items: Record<string, never>;
+}
+
+/** V1.6 upsert-connexions-customer: one relationship to end (one entry per related party). */
+export interface ReisRelationDisable {
+  comment: string;
+  ownerSystemId: string;
+  ownerSystemName: string;
+  relatedSystemId: string;
+  relatedSystemName: string;
+  /** YYYY-MM-DD */
+  relationEndDate: string;
+  relationShipIds: ReisRelationshipId[];
+}
