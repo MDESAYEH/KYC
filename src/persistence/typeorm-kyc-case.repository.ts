@@ -115,7 +115,7 @@ export class TypeOrmKycCaseRepository implements IKycCaseRepository {
     const reisSystemId = input.reisSystemId ?? input.kycRefNo;
     const existing = await this.repo
       .createQueryBuilder('c')
-      .where('c.kyc_ref_no = :kycRefNo OR c.reis_system_id = :reisSystemId', {
+      .where('c.kycRefNo = :kycRefNo OR c.reisSystemId = :reisSystemId', {
         kycRefNo: input.kycRefNo,
         reisSystemId,
       })
@@ -150,7 +150,7 @@ export class TypeOrmKycCaseRepository implements IKycCaseRepository {
   async findByReisCustomerId(reisCustomerId: number): Promise<KycCase | null> {
     const rows = await this.repo
       .createQueryBuilder('c')
-      .where('c.reis_id = :asText OR c.reis_customer_id = :asNumber', {
+      .where('c.reisId = :asText OR c.reisCustomerId = :asNumber', {
         asText: String(reisCustomerId),
         asNumber: reisCustomerId,
       })
@@ -371,7 +371,10 @@ export class TypeOrmKycCaseRepository implements IKycCaseRepository {
               result.errorCode ?? 'FLEXCUBE_UPDATE_FAILED',
               MAX_ERROR_CODE,
             ),
-            flexcubeUpdateErrorMessage: truncate(result.errorMessage ?? '', MAX_ERROR_MESSAGE),
+            // no message = NULL on every engine (Oracle stores an empty string as NULL anyway)
+            flexcubeUpdateErrorMessage: result.errorMessage
+              ? truncate(result.errorMessage, MAX_ERROR_MESSAGE)
+              : null,
           };
     // Every recorded result is one call of the updater: count it and stamp the attempt.
     return this.update(internalId, {
@@ -489,7 +492,7 @@ export class TypeOrmKycCaseRepository implements IKycCaseRepository {
     const rows = await manager
       .getRepository(KycCaseEntity)
       .createQueryBuilder('c')
-      .where("ltrim(c.reis_system_id, '0') = ltrim(:systemId, '0')", { systemId })
+      .where("ltrim(c.reisSystemId, '0') = ltrim(:systemId, '0')", { systemId })
       .limit(2)
       .getMany();
     return rows.length === 1 ? toDomain(rows[0]) : null;

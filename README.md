@@ -1,7 +1,7 @@
 # KYC Integration API (FLEXCUBE <-> REIS)
 
 Bank integration layer between **Oracle FLEXCUBE** and the **REIS** KYC service (KYC scope only).
-NestJS 11 / TypeScript 5.9, TypeORM (SQLite), oracledb (Thin mode). Current state: [docs/STATUS.md](docs/STATUS.md).
+NestJS 11 / TypeScript 5.9, TypeORM (Oracle in production, SQLite for development and UAT1), oracledb (Thin mode). Current state: [docs/STATUS.md](docs/STATUS.md).
 
 ## How it works
 
@@ -25,7 +25,7 @@ the highest `SEQ_NO` of the KYC. Details: [docs/flexcube-sync.md](docs/flexcube-
 ```bash
 npm ci
 cp .env.example .env          # fill it in; never commit it
-npm run migration:run         # local database
+npm run migration:run         # the adapter's database (SQLite locally, Oracle in production)
 npm run mappings:seed         # agreed reference lists (safe to run again)
 npm run build
 ```
@@ -61,7 +61,7 @@ Deployment on UAT1: [docs/deployment-uat1.md](docs/deployment-uat1.md).
 | `src/kyc` | `KycWorkflow` (one submission) and failure classification |
 | `src/reis` | REIS transformer, auth / onboarding clients, transport |
 | `src/webhook` | `POST /customerStatus` |
-| `src/persistence`, `src/mapping` | local database (cases, callback audit, reference mappings) |
+| `src/persistence`, `src/mapping` | the adapter's database (cases, callback audit, reference mappings); Oracle schema in `src/persistence/oracle`, DBA script `deploy/oracle/` |
 | `src/tools` | `check:oracle-sql`, `backup:sqlite` |
 
 ## Security

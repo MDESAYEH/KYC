@@ -38,10 +38,10 @@ export class TypeOrmReferenceMappingRepository implements IReferenceMappingRepos
     type: ReferenceMappingType,
     flexcubeValue: string,
   ): Promise<ReferenceMappingEntry | null> {
-    const e = await this.repo.findOne({
-      where: { mappingType: type, flexcubeValue, active: true },
-    });
-    return e ? toDomain(e) : null;
+    // (type, value) is unique: read the row and check ACTIVE here. Binding a JS boolean in a WHERE clause is
+    // refused by Oracle before 23ai (ACTIVE is NUMBER(1) there).
+    const e = await this.repo.findOne({ where: { mappingType: type, flexcubeValue } });
+    return e && Boolean(e.active) ? toDomain(e) : null;
   }
 
   async find(

@@ -1,9 +1,10 @@
 # /etc/cron.d/kyc-maintenance  (install: sudo cp deploy/kyc-maintenance.cron /etc/cron.d/kyc-maintenance)
-# Daily backup of the adapter's database and daily report. Times are the server's local time.
+# Daily report, and on UAT1 (SQLite) the daily backup of the adapter's database. Times are the server's local time.
+# Production (DB_TYPE=oracle): leave the backup line out, the adapter's schema is in the bank's Oracle backups.
 SHELL=/bin/bash
 PATH=/usr/local/bin:/usr/bin:/bin
 
-# 01:30 consistent online backup (never overwrites), kept 30 days
+# 01:30 (UAT1 / SQLite only) consistent online backup (never overwrites), kept 30 days
 30 1 * * * root mkdir -p /var/backups/kyc && cd /opt/KYC && node dist/tools/backup-sqlite.js /var/backups/kyc/kyc-$(date +\%Y\%m\%d).sqlite >> /var/log/kyc-backup.log 2>&1 && find /var/backups/kyc -name 'kyc-*.sqlite' -mtime +30 -delete
 
 # 07:30 daily report into /var/log/kyc-reports (mail it once a mail relay exists: | mail -s "KYC daily report" <address>)

@@ -1,4 +1,4 @@
-# Status — 14/12/2026
+# Status — 16/12/2026
 
 ## Done on UAT1
 
@@ -23,6 +23,13 @@
   **authorized automatically** by the adapter through `AuthorizeIACustAcc` (user `TEST004`; `FCATOP` refused with
   `ST-VALS-100`).
 - Poller interval 1 s (`FLEXCUBE_POLL_INTERVAL_MS=1000`).
+
+## In the code (16/12/2026)
+
+- **Production database decided: Oracle**, the adapter's own schema (e.g. `KYC_ADAPTER`), never the FLEXCUBE user
+  ([production-database.md](production-database.md)). `DB_TYPE=oracle` with `DB_ORACLE_*`; Oracle migration set and DBA
+  script `deploy/oracle/kyc-adapter-schema.sql`; SQLite stays for development and UAT1. Tested on Oracle 23ai and 21c
+  (local containers): `npm run test:oracle`, migrations, app health in production mode.
 
 ## In the code (14/12/2026)
 
@@ -93,4 +100,5 @@ Go-live checklist and the IT request list: [production-readiness.md](production-
 2. OBDX (Sanjeev, Tarek): IBAN on OBDX accounts, NAD account number format, `RESIDENT = Y` for Libyan residents.
 3. Bank: production authorizing user (e.g. `FCATAUT`), SMS gateway and final texts, compliance mail address and relay,
    compliance approval of the OBDX defaults.
-4. Production environment: see the checklist.
+4. Production environment: see the checklist; the DBA request for the adapter's Oracle schema is in
+   [production-database.md](production-database.md).

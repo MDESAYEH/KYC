@@ -323,7 +323,7 @@ export class InMemoryKycCaseRepository implements IKycCaseRepository {
         : {
             flexcubeUpdateStatus: FlexcubeUpdateStatus.FAILED,
             flexcubeUpdateErrorCode: cut(result.errorCode ?? 'FLEXCUBE_UPDATE_FAILED', 100),
-            flexcubeUpdateErrorMessage: cut(result.errorMessage ?? '', 1000),
+            flexcubeUpdateErrorMessage: result.errorMessage ? cut(result.errorMessage, 1000) : null,
           };
     return this.change(internalId, {
       ...changes,

@@ -33,46 +33,55 @@ function argument(name: string, fallback: number): number {
   return Number.isFinite(v) && v > 0 ? v : fallback;
 }
 
+/** Oracle returns column names in upper case; the report reads them in lower case. */
+const lowerKeys = (rows: Record<string, unknown>[]): Record<string, unknown>[] =>
+  rows.map((row) => Object.fromEntries(Object.entries(row).map(([k, v]) => [k.toLowerCase(), v])));
+
 export function localSource(ds: DataSource): LocalReportSource {
+  // The adapter's own tables: SQLite (UAT1) or Oracle (production) bind and limit rows differently.
+  const oracle = ds.options.type === 'oracle';
+  const firstRows = oracle ? 'FETCH FIRST 200 ROWS ONLY' : 'LIMIT 200';
+  const query = async (sql: string, params?: unknown[]) =>
+    lowerKeys((await ds.query(sql, params)) as Record<string, unknown>[]);
   return {
     refusedWebhooks: (since) =>
-      ds.query(
+      query(
         `SELECT received_at, incoming_customer_id AS reis_customer, system_id, incoming_status AS status,
                 processing_result AS result, detail_code AS detail
            FROM webhook_event
-          WHERE received_at >= ? AND processing_result NOT IN ('APPLIED', 'DUPLICATE')
-          ORDER BY received_at DESC LIMIT 200`,
-        [since.toISOString().replace('T', ' ').slice(0, 23)],
+          WHERE received_at >= ${oracle ? ':1' : '?'} AND processing_result NOT IN ('APPLIED', 'DUPLICATE')
+          ORDER BY received_at DESC ${firstRows}`,
+        [oracle ? since : since.toISOString().replace('T', ' ').slice(0, 23)],
       ),
     nadProblems: () =>
-      ds.query(
+      query(
         `SELECT account_key, customer_no, nad_status, nad_attempts, nad_error, nad_at
            FROM obdx_account
           WHERE nad_status IN ('GAVE_UP', 'REJECTED', 'NAD_CONFLICT', 'VERIFY_PENDING')
              OR (nad_status = 'PENDING' AND nad_attempts > 0)
-          ORDER BY nad_at DESC LIMIT 200`,
+          ORDER BY nad_at DESC ${firstRows}`,
       ),
     reconReview: () =>
-      ds.query(
+      query(
         `SELECT account_key, customer_no, nad_status, nad_error, authorized_at
            FROM obdx_account
           WHERE nad_status IN ('REVIEW_NOT_CLEAN', 'REVIEW_MANUAL')
-          ORDER BY CASE nad_status WHEN 'REVIEW_NOT_CLEAN' THEN 0 ELSE 1 END, authorized_at DESC LIMIT 200`,
+          ORDER BY CASE nad_status WHEN 'REVIEW_NOT_CLEAN' THEN 0 ELSE 1 END, authorized_at DESC ${firstRows}`,
       ),
     notificationProblems: () =>
-      ds.query(
+      query(
         `SELECT notification_key, customer_no, status, attempts, last_error, updated_at
            FROM obdx_notification
           WHERE status IN ('UNKNOWN', 'GAVE_UP')
-          ORDER BY CASE status WHEN 'UNKNOWN' THEN 0 ELSE 1 END, updated_at DESC LIMIT 200`,
+          ORDER BY CASE status WHEN 'UNKNOWN' THEN 0 ELSE 1 END, updated_at DESC ${firstRows}`,
       ),
     heldMessages: () =>
-      ds.query(
+      query(
         `SELECT n.notification_key, n.customer_no, n.last_error AS reason, a.nad_status, a.nad_error, n.updated_at
            FROM obdx_notification n
            LEFT JOIN obdx_account a ON n.kind = 'ACCOUNT_OPENED' AND a.account_key = n.ref
           WHERE n.status = 'HELD'
-          ORDER BY n.updated_at DESC LIMIT 200`,
+          ORDER BY n.updated_at DESC ${firstRows}`,
       ),
   };
 }

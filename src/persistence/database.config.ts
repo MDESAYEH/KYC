@@ -15,6 +15,9 @@ import { SubmissionSeqNo1790000000004 } from './migrations/1790000000004-Submiss
 import { RevisionCount1790000000005 } from './migrations/1790000000005-RevisionCount';
 import { SentSeqNo1790000000006 } from './migrations/1790000000006-SentSeqNo';
 import { UnsupportedDatabaseError } from './persistence.errors';
+import { setColumnDialect } from './column-types';
+import { OracleNamingStrategy } from './oracle/oracle-naming.strategy';
+import { ORACLE_MIGRATIONS, ORACLE_MIGRATIONS_TABLE } from './oracle/oracle-migrations';
 
 export const ENTITIES = [
   KycCaseEntity,
@@ -36,27 +39,30 @@ export const MIGRATIONS = [
 ];
 
 /**
- * Builds TypeORM options from configuration. The production database is TBD, so only SQLite
- * (local dev/test) is supported; any other type, or SQLite in production, fails loudly instead
- * of guessing. Schema synchronization is never enabled: use migrations.
+ * Builds TypeORM options from configuration. Schema synchronization is never enabled: use migrations.
+ * - `oracle`: production (its own schema on the bank's Oracle, user DB_ORACLE_USER, never the FLEXCUBE user).
+ * - `sqlite`: local development, tests and UAT1; refused with NODE_ENV=production.
+ * Any other DB_TYPE fails loudly instead of guessing.
  */
 export function buildDataSourceOptions(
   database: AppConfig['database'],
   nodeEnv: string,
 ): DataSourceOptions {
+  if (database.type === 'oracle') return oracleOptions(database);
   if (database.type !== 'sqlite') {
     throw new UnsupportedDatabaseError(
-      `DB_TYPE "${database.type}" is not supported yet: the production database is TBD.`,
+      `DB_TYPE "${database.type}" is not supported (use oracle, or sqlite outside production).`,
     );
   }
   if (nodeEnv === 'production') {
     throw new UnsupportedDatabaseError(
-      'SQLite is for local development/testing only and cannot be used with NODE_ENV=production.',
+      'SQLite is for local development/testing only and cannot be used with NODE_ENV=production (use DB_TYPE=oracle).',
     );
   }
   if (!database.sqlitePath) {
     throw new UnsupportedDatabaseError('DB_SQLITE_PATH is required for DB_TYPE=sqlite.');
   }
+  setColumnDialect('sqlite');
   return {
     type: 'better-sqlite3',
     database: database.sqlitePath,
@@ -64,5 +70,35 @@ export function buildDataSourceOptions(
     migrations: MIGRATIONS,
     synchronize: false,
     migrationsRun: false,
+  };
+}
+
+const DEFAULT_ORACLE_POOL_MAX = 5;
+
+function oracleOptions(database: AppConfig['database']): DataSourceOptions {
+  const missing = [
+    ['DB_ORACLE_USER', database.oracleUser],
+    ['DB_ORACLE_PASSWORD', database.oraclePassword],
+    ['DB_ORACLE_CONNECT_STRING', database.oracleConnectString],
+  ]
+    .filter(([, value]) => !value)
+    .map(([name]) => name);
+  if (missing.length) {
+    throw new UnsupportedDatabaseError(`DB_TYPE=oracle needs ${missing.join(', ')}.`);
+  }
+  setColumnDialect('oracle');
+  const poolMax = Math.max(2, Math.min(database.oraclePoolMax ?? DEFAULT_ORACLE_POOL_MAX, 20));
+  return {
+    type: 'oracle',
+    username: database.oracleUser,
+    password: database.oraclePassword,
+    connectString: database.oracleConnectString,
+    entities: ENTITIES,
+    migrations: ORACLE_MIGRATIONS,
+    migrationsTableName: ORACLE_MIGRATIONS_TABLE,
+    namingStrategy: new OracleNamingStrategy(),
+    synchronize: false,
+    migrationsRun: false,
+    extra: { poolMin: 1, poolMax, poolIncrement: 1 },
   };
 }

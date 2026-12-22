@@ -148,8 +148,8 @@ export class TypeOrmNotificationRepository implements INotificationRepository {
   async findStuckSending(before: Date, limit: number): Promise<NotificationRecord[]> {
     const rows = await this.repo
       .createQueryBuilder('n')
-      .where('n.status = :sending AND n.updated_at <= :before', { sending: 'SENDING', before })
-      .orderBy('n.updated_at', 'ASC')
+      .where('n.status = :sending AND n.updatedAt <= :before', { sending: 'SENDING', before })
+      .orderBy('n.updatedAt', 'ASC')
       .limit(limit)
       .getMany();
     return rows.map(toDomain);
@@ -172,11 +172,11 @@ export class TypeOrmNotificationRepository implements INotificationRepository {
   async findRetryDue(now: Date, limit: number): Promise<NotificationRecord[]> {
     const rows = await this.repo
       .createQueryBuilder('n')
-      .where('n.status = :failed AND (n.next_at IS NULL OR n.next_at <= :now)', {
+      .where('n.status = :failed AND (n.nextAt IS NULL OR n.nextAt <= :now)', {
         failed: 'FAILED',
         now,
       })
-      .orderBy('n.next_at', 'ASC')
+      .orderBy('n.nextAt', 'ASC')
       .limit(limit)
       .getMany();
     return rows.map(toDomain);
@@ -189,12 +189,12 @@ export class TypeOrmNotificationRepository implements INotificationRepository {
     const rows = await this.dataSource
       .getRepository(ObdxAccountEntity)
       .createQueryBuilder('a')
-      .where('a.authorized_at >= :since', { since })
-      .andWhere('a.nad_status NOT IN (:...review)', { review: [...REVIEW_STATUSES] })
+      .where('a.authorizedAt >= :since', { since })
+      .andWhere('a.nadStatus NOT IN (:...review)', { review: [...REVIEW_STATUSES] })
       .andWhere(
-        `NOT EXISTS (SELECT 1 FROM obdx_notification n WHERE n.notification_key = 'ACCOUNT_OPENED:' || a.account_key)`,
+        `NOT EXISTS (SELECT 1 FROM obdx_notification n WHERE n.notification_key = 'ACCOUNT_OPENED:' || a.accountKey)`,
       )
-      .orderBy('a.authorized_at', 'ASC')
+      .orderBy('a.authorizedAt', 'ASC')
       .limit(limit)
       .getMany();
     return rows.map((r) => ({ accountKey: r.accountKey, customerNo: r.customerNo }));

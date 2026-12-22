@@ -6,6 +6,7 @@ import {
   PrimaryGeneratedColumn,
   UpdateDateColumn,
 } from 'typeorm';
+import { bool } from '../column-types';
 
 /** ORM mapping for table reference_mapping. Internal to the persistence module. */
 @Entity('reference_mapping')
@@ -26,7 +27,7 @@ export class ReferenceMappingEntity {
   @Column({ name: 'description', type: 'varchar', length: 500, nullable: true })
   description: string | null;
 
-  @Column({ name: 'active', type: 'boolean', default: true })
+  @Column(bool({ name: 'active', default: true }))
   active: boolean;
 
   @CreateDateColumn({ name: 'created_at' })

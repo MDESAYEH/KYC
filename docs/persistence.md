@@ -1,16 +1,38 @@
 # Persistence model
 
-## Why the production database is still TBD
-The bank has not decided the production integration database (Oracle is a possibility, not a decision). So:
-- Application code depends only on `IKycCaseRepository` / `IReferenceMappingRepository` (domain-friendly methods, no ORM types).
-- TypeORM is used **inside `src/persistence`** only; its `DataSource` and repositories are not exported from the module.
-- SQLite (`better-sqlite3`) is supported **for local dev/test only**. `buildDataSourceOptions` throws `UnsupportedDatabaseError` for any other `DB_TYPE` and for SQLite when `NODE_ENV=production`. No Oracle credentials or connection settings exist.
-- When the engine is chosen: add its driver, a `DB_TYPE` branch in `database.config.ts`, and a migration set for it. The first migration is SQLite-specific (`datetime`, `datetime('now')` defaults) and must not be edited for another engine.
+## Engines (decision 16/12/2026: Oracle in production)
+- **Production: Oracle**, in its own schema (e.g. `KYC_ADAPTER`) on the bank's Oracle, never inside the FLEXCUBE
+  schema and never with the FLEXCUBE integration user (`REIS_KYC`). Why Oracle: the bank already runs, backs up and
+  watches Oracle for FLEXCUBE; the adapter already ships the Oracle driver (`oracledb`, Thin mode, no client to
+  install); no new engine for IT to learn, license or back up. Postgres would add a server and skills the bank does
+  not have; SQLite is a single file on the application server, refused in production.
+- **Local development, tests and UAT1: SQLite** (`better-sqlite3`), unchanged. `buildDataSourceOptions` refuses SQLite
+  with `NODE_ENV=production` and any other `DB_TYPE`.
+- Application code depends only on the repository interfaces; TypeORM stays inside `src/persistence`.
+- Settings: `DB_TYPE=oracle`, `DB_ORACLE_USER`, `DB_ORACLE_PASSWORD`, `DB_ORACLE_CONNECT_STRING` (Easy Connect),
+  optional `DB_ORACLE_POOL_MAX` (default 5, 2 to 20). Missing values fail at start, naming the variable, never its value.
+- Names on Oracle: tables and columns in upper case (`KYC_CASE.INTERNAL_ID`, `OracleNamingStrategy`), index names as
+  given in the entities (quoted, lower case). Query strings use entity property names (`c.kycRefNo`) or unquoted
+  column names, so the same repository code runs on both engines.
+- Column types that differ: date-time = `datetime` (SQLite) / `TIMESTAMP` (Oracle); boolean = `boolean` / `NUMBER`
+  (1/0), chosen by `column-types.ts` when the DataSource is built. Times are written in the server's time zone: keep
+  the application server and the database on the same zone (Africa/Tripoli).
+- Oracle stores an empty string as NULL: the repositories write NULL for "no value" on both engines.
+- Oracle 12.2 or later is needed (identity column, `FETCH FIRST`, index names over 30 characters); FLEXCUBE's 19c is fine.
 
 ## Schema management
-- Migrations live in `src/persistence/migrations/`; `synchronize` is **always false** and `migrationsRun` is false. Tests run the real migrations on an in-memory database.
-- Run: `npm run migration:run` (revert last: `npm run migration:revert`). Path from `DB_SQLITE_PATH` (default `./var/kyc-local.sqlite` outside production).
-- A test checks entities and migrations agree (TypeORM schema builder reports no pending changes).
+- Two migration sets: SQLite (`src/persistence/migrations/`, nine migrations, never edited) and Oracle
+  (`src/persistence/oracle/`, one migration that creates the final schema; table `KYC_MIGRATIONS`). A later schema
+  change gets one migration in each set. `synchronize` is **always false** and `migrationsRun` is false.
+- Run: `npm run migration:run` (revert last: `npm run migration:revert`). SQLite path from `DB_SQLITE_PATH` (default
+  `./var/kyc-local.sqlite` outside production).
+- Oracle, if the adapter's user may not create tables: the DBA runs `deploy/oracle/kyc-adapter-schema.sql` as the
+  schema owner instead (same DDL, it also records the migration). `npm run schema:oracle` rewrites that file from the
+  migration; a test keeps both identical.
+- Tests run the real migrations on in-memory SQLite. With `KYC_TEST_ORACLE_USER`, `KYC_TEST_ORACLE_PASSWORD`,
+  `KYC_TEST_ORACLE_CONNECT_STRING` set (a throw-away schema: every table is emptied), `npm run test:oracle` also runs
+  the repository contract, the other repositories, the health ping and the daily report on Oracle, and checks that
+  TypeORM sees no difference between the entities and the migrated tables.
 
 ## Table `kyc_case`
 | Column | Notes |
@@ -60,7 +82,7 @@ The handler itself (`/customerStatus`) is Step 7. How REIS retries remains TBD; 
 - Table `webhook_event`: `/customerStatus` audit (see `docs/customer-status-webhook.md`), indexed by `system_id` and `kyc_case_internal_id`.
 - `applyFinalStatus` now also returns `CUSTOMER_ID_MISMATCH` and `INCONSISTENT_STATE`, applies only to `REIS_PENDING` cases, and arms `flexcube_update_status = PENDING` in the same atomic update.
 - New repositories: `IWebhookEventRepository` (`start`, `complete`, `findByEventId`, `listBySystemId`); `IKycCaseRepository.recordFlexcubeUpdateResult`.
-- Transaction note: SQLite correctness relies on atomic conditional UPDATEs. This is not the final production transaction design; review it when the production database is chosen.
+- Transaction note: correctness relies on atomic conditional UPDATEs (one statement each), which hold on SQLite and on Oracle (row lock, READ COMMITTED); the contract tests run on both.
 
 ## Added in Step 7 (migration 4)
 - `kyc_case.flexcube_update_attempt_count` (integer, default 0) and `flexcube_last_attempt_at`: every call of the FLEXCUBE updater is counted and stamped. Technical bookkeeping only.

@@ -62,9 +62,9 @@ export class TypeOrmObdxAccountRepository implements IObdxAccountRepository {
   async findNadDue(now: Date, limit: number): Promise<ObdxAccountRecord[]> {
     const rows = await this.repo
       .createQueryBuilder('a')
-      .where('a.nad_status IN (:...due)', { due: ['PENDING', 'VERIFY_PENDING'] })
-      .andWhere('(a.nad_next_at IS NULL OR a.nad_next_at <= :now)', { now })
-      .orderBy('a.authorized_at', 'ASC')
+      .where('a.nadStatus IN (:...due)', { due: ['PENDING', 'VERIFY_PENDING'] })
+      .andWhere('(a.nadNextAt IS NULL OR a.nadNextAt <= :now)', { now })
+      .orderBy('a.authorizedAt', 'ASC')
       .limit(limit)
       .getMany();
     return rows.map(toDomain);
@@ -90,8 +90,8 @@ export class TypeOrmObdxAccountRepository implements IObdxAccountRepository {
       if (chunk.length === 0) continue;
       const rows = await this.repo
         .createQueryBuilder('a')
-        .select('a.account_key', 'k')
-        .where('a.account_key IN (:...keys)', { keys: chunk })
+        .select('a.accountKey', 'k')
+        .where('a.accountKey IN (:...keys)', { keys: chunk })
         .getRawMany<{ k: string }>();
       for (const r of rows) known.add(r.k);
     }

@@ -1,4 +1,4 @@
-# Production readiness (14/12/2026)
+# Production readiness (14/12/2026, database decision 16/12/2026)
 
 What has to be true before the adapter runs against production FLEXCUBE and production REIS. Owner in brackets.
 
@@ -43,8 +43,9 @@ What has to be true before the adapter runs against production FLEXCUBE and prod
    through the gateway with source `FCAT`. Never `FCATOP` (ST-VALS-100 "Maker Cannot Authorize the Record").
 7. **Secrets, all new** (the UAT values were shown in a chat on 14/12): REIS password, Oracle password, webhook token
    (given to Vneuron by a secure channel), NAD API key.
-8. **Production database of the adapter**: SQLite is refused with `NODE_ENV=production`. Either run with
-   `NODE_ENV=development` and SQLite on a backed-up disk (as UAT1), or choose the production database. To decide.
+8. **Production database of the adapter**: decided 16/12/2026, **Oracle** in its own schema (e.g. `KYC_ADAPTER`),
+   not the FLEXCUBE user. The DBA request (schema, rights, connection, backup, time zone) is in
+   [production-database.md](production-database.md).
 
 `.env` template: `deploy/env.production.example`. Backup and daily report: `deploy/kyc-maintenance.cron`.
 
@@ -65,14 +66,16 @@ What has to be true before the adapter runs against production FLEXCUBE and prod
 
 1. Deploy as in [deployment-uat1.md](deployment-uat1.md) with the production `.env` (`FLEXCUBE_POLL_ENABLED=false`,
    OBDX / NAD / messages off).
-2. `npm run migration:run`, then `npm run check:oracle-sql`: every statement `OK` on the production database.
+2. `npm run migration:run` on the adapter's Oracle schema (or the DBA runs `deploy/oracle/kyc-adapter-schema.sql`),
+   then `npm run check:oracle-sql`: every statement `OK` on the production FLEXCUBE database.
 3. `curl http://127.0.0.1:3000/health/ready` -> 200.
 4. Webhook test from REIS production with the new token: `customerStatus.processed`.
 5. One customer: `FLEXCUBE_SYNC_CIF_ALLOWLIST=<CIF>`, `FLEXCUBE_POLL_ENABLED=true`; check the staging row.
 6. Empty the allow-list, restart, read `npm run report:daily` for a few days.
 7. OBDX: `OBDX_AUTH_ENABLED=true` with the production authorizing user, `check:oracle-sql`, one OBDX customer.
 8. NAD and messages once their open items are closed (1.13, SMS gateway, mail relay, final texts).
-9. Install `deploy/kyc-maintenance.cron` (backup 01:30, report 07:30).
+9. Install `deploy/kyc-maintenance.cron` without the SQLite backup line (report 07:30; the Oracle schema is in the
+   bank's backups).
 
 ## 5. Accepted, not blocking
 
