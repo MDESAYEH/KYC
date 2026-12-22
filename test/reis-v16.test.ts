@@ -219,6 +219,23 @@ describe('REIS V1.6: removed relationships', () => {
       ]),
     });
     assert.equal(s.reis.disabled[0][0].relationEndDate, '2026-05-31');
+    assert.equal(logs.of('reis.relations.endDateFallback').length, 0);
+
+    // no revision date from FLEXCUBE: today, and a warning to check it
+    const t = setup();
+    t.reis.answer(PENDING);
+    await t.workflow.submit(corporateRequest(), {
+      seqNo: 2,
+      previousRequest: previous([
+        { systemId: CEO, relationshipId: 3 },
+        { systemId: OWNER, relationshipId: 7 },
+        { systemId: 'GONE-1', relationshipId: 8 },
+      ]),
+    });
+    assert.equal(t.reis.disabled[0][0].relationEndDate, TODAY);
+    assert.equal(logs.of('reis.relations.endDateFallback').length, 1);
+    assert.equal(logs.of('reis.relations.endDateFallback')[0].relations, 1);
+    assert.ok(!logs.text().includes('GONE-1'), 'no relation id in the log');
 
     const at = new Date(2026, 11, 22, 10);
     assert.equal(relationEndDate('2026-05-31', at), '2026-05-31');

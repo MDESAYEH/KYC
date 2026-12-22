@@ -146,7 +146,7 @@ export class KycWorkflow implements IKycWorkflow {
       opened,
       prepared.reisRequest,
       options.previousRequest,
-      relationEndDate(request.corporate?.KYC_CHANGE_DATE),
+      request.corporate?.KYC_CHANGE_DATE,
     );
   }
 
@@ -217,9 +217,18 @@ export class KycWorkflow implements IKycWorkflow {
     kycCase: KycCase,
     reisRequest: ReisOnboardingRequest,
     previousRequest: string | undefined,
-    endDate: string,
+    kycChangeDate: string | undefined,
   ): Promise<KycSubmissionResult> {
+    const endDate = relationEndDate(kycChangeDate);
     const removed = removedRelations(previousRequest, reisRequest, endDate);
+    if (removed.kind === 'REMOVED' && endDate !== kycChangeDate) {
+      // FLEXCUBE gave no usable revision date: the relationships are ended with today's date (to be checked)
+      this.logger.warn({
+        event: 'reis.relations.endDateFallback',
+        correlationId: kycCase.internalId,
+        relations: removed.disable.length,
+      });
+    }
     if (removed.kind === 'UNREADABLE') {
       // never guess which owners left: a person looks at it
       return {

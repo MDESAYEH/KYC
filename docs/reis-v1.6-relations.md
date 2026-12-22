@@ -44,7 +44,8 @@ the old relationships first, then sends the parties with the new id.
 The date of the revision that no longer holds the owner: `STTM_KYC_MASTER.CHECKER_DT_STAMP` (the authorized change),
 else `MAKER_DT_STAMP`, read with the company (`CORPORATE_KYC_SQL`, `KYC_CHANGE_DATE`). It is the FLEXCUBE business
 date (UAT1: 2026-05-31). It is the date of the whole revision, not of each owner. Today's local date only when
-FLEXCUBE gave none (`relationEndDate`, `src/kyc/kyc.workflow.ts`).
+FLEXCUBE gave none (`relationEndDate`, `src/kyc/kyc.workflow.ts`); that case is logged as
+`reis.relations.endDateFallback` (count only) so the date can be checked in REIS.
 
 ## Open
 

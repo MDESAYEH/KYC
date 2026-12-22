@@ -53,6 +53,11 @@ a write without a token is refused before the database. Nothing is kept in memor
 is still `N` with the `RETRY_COUNT` and `REQ_DATE` the retry pass read; otherwise neither the row nor the trigger is
 touched (`flexcube.trigger.claimHeldElsewhere`). A lost claim or a database error never changes the trigger.
 
+Effect of keeping `REQ_DATE` on release (checked 22/12/2026): `REQ_DATE` is read only by `recoverStale` (W rows, not
+affected) and by the revaluation gap (`FLEXCUBE_SYNC_REVALUE_MIN_GAP_MS`): a revaluation whose claim was released after a
+database error waits up to that gap before it is taken again (0 on UAT1, so no wait there). The operations query
+"today in numbers" (`REQ_DATE >= TRUNC(SYSDATE)`) also counts such released rows.
+
 ## Failures and retries
 
 | Failure | Staging row | Trigger | Next |
