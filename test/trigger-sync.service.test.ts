@@ -43,6 +43,7 @@ import {
   FakeStaging,
   FakeTriggerSource,
   PASS,
+  StagingRow,
 } from './support/fake-flexcube';
 import { InMemoryKycCaseRepository } from './support/in-memory-kyc-cases';
 import { KycDetailsNotFoundError } from '../src/flexcube/source/flexcube-kyc-source';
@@ -447,7 +448,7 @@ describe('TriggerSyncService: failures and retries', () => {
     s.db.addRow({ kycRefNo: KYC_REF, seqNo: 1, status: 'N', retryCount: 3 });
 
     assert.deepEqual(await s.service.runOnce(), summary({ found: 1, failed: 1 }));
-    assert.deepEqual(s.afterQueries(), ['staging.fail', 'trigger.markError']);
+    assert.deepEqual(s.afterQueries(), ['staging.failNew', 'trigger.markError']);
     assert.equal(s.db.row(KYC_REF, 1)?.status, 'E');
     assert.deepEqual(parsed(s.db.row(KYC_REF, 1)?.response), { error: 'MAX_ATTEMPTS_REACHED' });
     assert.equal(s.db.trigger(CIF), 'E');
@@ -1259,6 +1260,106 @@ describe('TriggerSyncService: claim ownership (final review fix)', () => {
     assert.equal(s.db.row(KYC_REF, 1)?.status, 'W');
     assert.equal(s.db.trigger(CIF), 'U');
     assert.equal(logs.of('flexcube.trigger.claimLost').length, 1);
+  });
+
+  it('attempts used up, but the row was claimed meanwhile: neither the row nor the trigger is touched', async () => {
+    const s = setup({ maxAttempts: 3 });
+    s.db.addCif(CIF, KYC_REF, { trigger: 'P' });
+    s.db.addRow({ kycRefNo: KYC_REF, seqNo: 1, status: 'N', retryCount: 3 });
+    s.db.fault('staging.failNew', () => {
+      const row = s.db.row(KYC_REF, 1)!;
+      row.status = 'W';
+      row.claimedAt = s.db.now();
+      return PASS;
+    });
+    assert.deepEqual(await s.service.runOnce(), summary({ found: 1, skipped: 1 }));
+    assert.equal(s.db.row(KYC_REF, 1)?.status, 'W');
+    assert.equal(s.db.trigger(CIF), 'P');
+    assert.equal(logs.of('flexcube.trigger.claimHeldElsewhere').length, 1);
+    assert.ok(!s.afterQueries().includes('trigger.markError'));
+  });
+
+  it('attempts used up, but RETRY_COUNT or REQ_DATE changed since the retry pass read it: nothing is touched', async () => {
+    for (const change of [
+      (r: StagingRow) => (r.retryCount += 1),
+      (r: StagingRow) => (r.claimedAt = 999),
+    ]) {
+      const s = setup({ maxAttempts: 3 });
+      s.db.addCif(CIF, KYC_REF, { trigger: 'P' });
+      s.db.addRow({ kycRefNo: KYC_REF, seqNo: 1, status: 'N', retryCount: 3 });
+      s.db.fault('staging.failNew', () => {
+        change(s.db.row(KYC_REF, 1)!);
+        return PASS;
+      });
+      await s.service.runOnce();
+      assert.equal(s.db.row(KYC_REF, 1)?.status, 'N');
+      assert.equal(s.db.trigger(CIF), 'P');
+    }
+  });
+
+  it('attempts used up and the database fails on failNew: technical, the trigger is not touched', async () => {
+    const s = setup({ maxAttempts: 3 });
+    s.db.addCif(CIF, KYC_REF, { trigger: 'P' });
+    s.db.addRow({ kycRefNo: KYC_REF, seqNo: 1, status: 'N', retryCount: 3 });
+    s.db.fault('staging.failNew', () => {
+      throw oraError('ORA-03113');
+    });
+    assert.deepEqual(await s.service.runOnce(), summary({ found: 1, failed: 1 }));
+    assert.equal(s.db.row(KYC_REF, 1)?.status, 'N');
+    assert.equal(s.db.trigger(CIF), 'P');
+  });
+
+  it('a stale token never writes again: the row recovered and claimed anew (same repository object)', async () => {
+    const s = setup();
+    s.db.addRow({ kycRefNo: KYC_REF, seqNo: 1, status: 'N', retryCount: 0 });
+    const key = { kycRefNo: KYC_REF, seqNo: 1 };
+    const first = await s.staging.claim(key);
+    assert.ok(first);
+    s.staging.expireClaims();
+    assert.equal(await s.staging.recoverStale(5), 1);
+    const second = await s.staging.claim(key);
+    assert.ok(second);
+    assert.notEqual(second.at, first.at);
+    assert.equal(await s.staging.release(first), false);
+    assert.equal(await s.staging.release(first), false, 'repeated: still refused');
+    assert.equal(await s.staging.fail(first, { error: 'X' }), false);
+    await assert.rejects(s.staging.scheduleRetry(first, { response: {} }), /no longer ours/);
+    assert.equal(s.db.row(KYC_REF, 1)?.status, 'W');
+    assert.equal(await s.staging.release(second), true);
+  });
+
+  it("no two claims share a token: a claim in the same second as the row's REQ_DATE waits", async () => {
+    const s = setup();
+    s.db.addRow({ kycRefNo: KYC_REF, seqNo: 1, status: 'N', retryCount: 0 });
+    const key = { kycRefNo: KYC_REF, seqNo: 1 };
+    const first = await s.staging.claim(key);
+    assert.ok(first);
+    assert.equal(await s.staging.release(first), true);
+    assert.equal(s.db.row(KYC_REF, 1)?.claimedAt, s.db.now(), 'release keeps REQ_DATE');
+    assert.equal(await s.staging.claim(key), null, 'same second');
+    assert.equal(
+      await s.staging.release(first),
+      false,
+      'the released claim cannot release a new one',
+    );
+    s.db.seconds += 1;
+    const next = await s.staging.claim(key);
+    assert.ok(next);
+    assert.notEqual(next.at, first.at);
+  });
+
+  it('two workers claim the same row: one token, one null; the loser cannot write', async () => {
+    const s = setup();
+    s.db.addRow({ kycRefNo: KYC_REF, seqNo: 1, status: 'N', retryCount: 0 });
+    const key = { kycRefNo: KYC_REF, seqNo: 1 };
+    const [a, b] = await Promise.all([s.staging.claim(key), s.staging.claim(key)]);
+    assert.equal([a, b].filter((c) => c !== null).length, 1);
+    assert.equal(
+      await s.staging.failNew(key, { error: 'TEST' }, { retryCount: 0, reqDate: null }, 0),
+      false,
+      'a W row is never failed without its token',
+    );
+    assert.equal(s.db.row(KYC_REF, 1)?.status, 'W');
   });
 
   it('the same paths with the claim still held behave as before (E on the row and the trigger)', async () => {

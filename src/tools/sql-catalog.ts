@@ -1,6 +1,6 @@
 import { CustomerTriggerSource, TriggerWork } from '../flexcube/source/customer-trigger.source';
 import { FlexcubeKycSource } from '../flexcube/source/flexcube-kyc-source';
-import { IFlexcubeSqlExecutor, SqlBinds, SqlRow } from '../flexcube/staging/flexcube-staging';
+import { IFlexcubeReturningExecutor, SqlBinds, SqlRow } from '../flexcube/staging/flexcube-staging';
 import { extractBindNames } from '../flexcube/staging/sql-binds';
 import { StagingFlexcubeStatusUpdater } from '../flexcube/staging/staging-flexcube-status-updater';
 import {
@@ -29,7 +29,7 @@ export interface CatalogEntry {
   kind: 'query' | 'execute';
 }
 
-class RecordingExecutor implements IFlexcubeSqlExecutor {
+class RecordingExecutor implements IFlexcubeReturningExecutor {
   entries: CatalogEntry[] = [];
   current = '';
 
@@ -46,6 +46,18 @@ class RecordingExecutor implements IFlexcubeSqlExecutor {
   async execute(sql: string, _binds: SqlBinds): Promise<{ rowsAffected: number }> {
     this.add(sql, 'execute');
     return { rowsAffected: 1 };
+  }
+
+  async executeReturning(
+    sql: string,
+    _binds: SqlBinds,
+    outNames: readonly string[],
+  ): Promise<{ rowsAffected: number; out: Record<string, (string | null)[]> }> {
+    this.add(sql, 'execute');
+    return {
+      rowsAffected: 1,
+      out: Object.fromEntries(outNames.map((n) => [n, ['2026-01-01 00:00:00']])),
+    };
   }
 
   async query(sql: string, _binds: SqlBinds): Promise<SqlRow[]> {
@@ -118,10 +130,15 @@ export async function collectSqlCatalog(opts: CatalogOptions): Promise<CatalogEn
   await step('trigger.findRevaluations', () => trigger.findRevaluations(1, true, 300));
 
   const repo = new StagingSubmissionRepository(rec, opts.stagingTable, opts.inProgressStatus);
+  /** A claim token as the claiming UPDATE returns it (the catalog only records the statements). */
+  const claim = { key, at: '2026-01-01 00:00:00' };
   await step('staging.insertNew', () => repo.insertNew(key, msgId));
   await step('staging.claim', () => repo.claim(key));
-  await step('staging.release', () => repo.release(key));
-  await step('staging.fail', () => repo.fail(key, { error: 'ORA-00000' }));
+  await step('staging.release', () => repo.release(claim));
+  await step('staging.fail', () => repo.fail(claim, { error: 'ORA-00000' }));
+  await step('staging.failNew', () =>
+    repo.failNew(key, { error: 'ORA-00000' }, { retryCount: 5, reqDate: '2026-01-01 00:00:00' }, 5),
+  );
   await step('staging.recoverStale', () => repo.recoverStale(5));
   await step('staging.alreadySent', () => repo.alreadySent(key));
   await step('staging.stillOpen', () => repo.stillOpen(key));
@@ -129,16 +146,18 @@ export async function collectSqlCatalog(opts: CatalogOptions): Promise<CatalogEn
   await step('staging.repairDuplicateResponse', () => repo.repairDuplicateResponse(key, {}));
   await step('staging.reclaimFailed', () => repo.reclaimFailed(key));
   await step('staging.lastAnsweredRequest', () => repo.lastAnsweredRequest(key));
-  await step('staging.unclaimFailed', () => repo.unclaimFailed(key));
-  await step('staging.scheduleRetry', () => repo.scheduleRetry(key, { request: {}, response: {} }));
+  await step('staging.unclaimFailed', () => repo.unclaimFailed(claim));
+  await step('staging.scheduleRetry', () =>
+    repo.scheduleRetry(claim, { request: {}, response: {} }),
+  );
   await step('staging.scheduleRetry (response only)', () =>
-    repo.scheduleRetry(key, { response: {} }),
+    repo.scheduleRetry(claim, { response: {} }),
   );
   await step('staging.complete', () =>
-    repo.complete(key, { status: StagingProcessStatus.SUCCESS, request: {}, response: {} }),
+    repo.complete(claim, { status: StagingProcessStatus.SUCCESS, request: {}, response: {} }),
   );
   await step('staging.complete (PENDING)', () =>
-    repo.complete(key, {
+    repo.complete(claim, {
       status: StagingProcessStatus.SUCCESS,
       request: {},
       response: {},
@@ -146,7 +165,7 @@ export async function collectSqlCatalog(opts: CatalogOptions): Promise<CatalogEn
     }),
   );
   await step('staging.complete (response only)', () =>
-    repo.complete(key, { status: StagingProcessStatus.ERROR, response: {} }),
+    repo.complete(claim, { status: StagingProcessStatus.ERROR, response: {} }),
   );
 
   const updater = new StagingFlexcubeStatusUpdater(rec, opts.stagingTable);

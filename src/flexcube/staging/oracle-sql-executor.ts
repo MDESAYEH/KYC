@@ -1,6 +1,11 @@
 import { OnModuleDestroy } from '@nestjs/common';
 import type { Pool } from 'oracledb';
-import { IFlexcubeSqlExecutor, isOracleIdentifier, SqlBinds, SqlRow } from './flexcube-staging';
+import {
+  IFlexcubeReturningExecutor,
+  isOracleIdentifier,
+  SqlBinds,
+  SqlRow,
+} from './flexcube-staging';
 import { assertValidBinds } from './sql-binds';
 
 export interface FlexcubeDbConfig {
@@ -55,7 +60,7 @@ export function assertParseOnly(sql: string): void {
  * node-oracledb (Thin mode: no Oracle Client install needed) with a small lazy pool.
  * Every statement is committed on its own (autoCommit). Credentials are never logged.
  */
-export class OracleSqlExecutor implements IFlexcubeSqlExecutor, OnModuleDestroy {
+export class OracleSqlExecutor implements IFlexcubeReturningExecutor, OnModuleDestroy {
   private pool: Promise<Pool> | null = null;
 
   constructor(private readonly config: FlexcubeDbConfig) {
@@ -98,6 +103,33 @@ export class OracleSqlExecutor implements IFlexcubeSqlExecutor, OnModuleDestroy 
     try {
       const res = await conn.execute(sql, binds, { autoCommit: true });
       return { rowsAffected: res.rowsAffected ?? 0 };
+    } finally {
+      await conn.close();
+    }
+  }
+
+  async executeReturning(
+    sql: string,
+    binds: SqlBinds,
+    outNames: readonly string[],
+  ): Promise<{ rowsAffected: number; out: Record<string, (string | null)[]> }> {
+    assertValidBinds(sql, { ...binds, ...Object.fromEntries(outNames.map((n) => [n, ''])) });
+    const oracledb = (await import('oracledb')).default;
+    const conn = await (await this.getPool()).getConnection();
+    try {
+      const all: Record<string, unknown> = { ...binds };
+      for (const n of outNames)
+        all[n] = { dir: oracledb.BIND_OUT, type: oracledb.STRING, maxSize: 64 };
+      const res = await conn.execute(sql, all as import('oracledb').BindParameters, {
+        autoCommit: true,
+      });
+      const outBinds = (res.outBinds ?? {}) as Record<string, unknown>;
+      const out: Record<string, (string | null)[]> = {};
+      for (const n of outNames) {
+        const v = outBinds[n];
+        out[n] = Array.isArray(v) ? v.map((x) => (x == null ? null : String(x))) : [];
+      }
+      return { rowsAffected: res.rowsAffected ?? 0, out };
     } finally {
       await conn.close();
     }

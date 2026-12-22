@@ -6,6 +6,7 @@ import { CustomerTriggerSource, TriggerWork } from '../flexcube/source/customer-
 import { FlexcubeKycSource } from '../flexcube/source/flexcube-kyc-source';
 import { InvalidSqlBindsError } from '../flexcube/staging/sql-binds';
 import {
+  StagingClaim,
   StagingKey,
   StagingProcessStatus,
   StagingSubmissionRepository,
@@ -80,12 +81,14 @@ interface ItemResult {
 }
 
 const SKIPPED: ItemResult = { outcome: 'skipped', technical: false };
+/** refusalBeforeClaim: the row was claimed or changed by someone else; nothing is touched. */
+const HELD_ELSEWHERE = 'HELD_ELSEWHERE';
 
 /** How far one revision got: decides what a failure leaves behind. */
 interface Progress {
   step: Step;
-  /** This pass holds the staging row (W). */
-  claimed: boolean;
+  /** The claim this pass holds on the staging row (W), once made. Every write of the row needs it. */
+  claim?: StagingClaim;
   /** The trigger is P (this pass picked it, or a retry). */
   picked: boolean;
 }
@@ -233,10 +236,25 @@ export class TriggerSyncService {
   /** Never throws: every failure leaves the staging row and the trigger in a defined state. */
   private async processOne(work: TriggerWork, runId: string): Promise<ItemResult> {
     const key: StagingKey = { kycRefNo: work.kycRefNo, seqNo: work.seqNo };
-    const refusal = await this.refusalBeforeClaim(work, key);
+    let refusal: string | null;
+    try {
+      refusal = await this.refusalBeforeClaim(work, key, runId);
+    } catch (error) {
+      // database problem before anything is claimed: nothing changed, the next pass tries again
+      this.logger.error({
+        event: 'flexcube.trigger.failed',
+        runId,
+        kycRefNo: work.kycRefNo,
+        seqNo: work.seqNo,
+        step: 'refuse',
+        error: errorCode(error),
+      });
+      return { outcome: 'failed', technical: isTechnical(error) };
+    }
+    if (refusal === HELD_ELSEWHERE) return SKIPPED;
     if (refusal) return this.refuse(work, runId, refusal);
 
-    const progress: Progress = { step: 'insert', claimed: false, picked: work.picked };
+    const progress: Progress = { step: 'insert', picked: work.picked };
     try {
       return await this.send(work, key, runId, progress);
     } catch (error) {
@@ -248,13 +266,33 @@ export class TriggerSyncService {
    * Why the revision is refused before anything is claimed, or null. Not a pure check: a picked revision at its
    * attempt limit also has its staging row failed (E, MAX_ATTEMPTS_REACHED) here.
    */
-  private async refusalBeforeClaim(work: TriggerWork, key: StagingKey): Promise<string | null> {
+  private async refusalBeforeClaim(
+    work: TriggerWork,
+    key: StagingKey,
+    runId: string,
+  ): Promise<string | null> {
     if (!Number.isInteger(work.seqNo) || work.seqNo < 1) return 'INVALID_CIF_MOD_NO';
     if (work.higherRows > 0) return 'HIGHER_SEQ_NO_EXISTS';
     // Only a picked revision (retry pass) is refused here: a ready row's count may hold claims recoverStale handed back
     // before the trigger was picked (REIS never called). retryOrGiveUp still ends it after that attempt.
     if (work.picked && work.retryCount >= this.options.maxAttempts) {
-      await this.staging.fail(key, { error: 'MAX_ATTEMPTS_REACHED' }).catch(() => false);
+      // only the row exactly as the retry pass read it (N, same RETRY_COUNT and REQ_DATE): a row claimed or changed
+      // meanwhile belongs to someone else, and neither it nor the trigger is touched
+      const failed = await this.staging.failNew(
+        key,
+        { error: 'MAX_ATTEMPTS_REACHED' },
+        { retryCount: work.retryCount, reqDate: work.stagingReqDate ?? null },
+        this.options.maxAttempts,
+      );
+      if (!failed) {
+        this.logger.warn({
+          event: 'flexcube.trigger.claimHeldElsewhere',
+          runId,
+          kycRefNo: work.kycRefNo,
+          seqNo: work.seqNo,
+        });
+        return HELD_ELSEWHERE;
+      }
       return 'MAX_ATTEMPTS_REACHED';
     }
     return null;
@@ -278,11 +316,11 @@ export class TriggerSyncService {
       return SKIPPED; // another instance took it
     }
     progress.step = 'claim';
-    const got = work.recheck
+    const claim = work.recheck
       ? await this.staging.reclaimFailed(key)
       : await this.staging.claim(key);
-    if (!got) return this.notClaimed(work, key, runId);
-    progress.claimed = true;
+    if (!claim) return this.notClaimed(work, key, runId);
+    progress.claim = claim;
 
     progress.step = 'load';
     const request = await this.loadRequest(work);
@@ -292,7 +330,7 @@ export class TriggerSyncService {
       (await this.unchanged(work, request))
     ) {
       // REIS refused exactly this request: wait until the data is corrected in FLEXCUBE.
-      await this.staging.unclaimFailed(key);
+      await this.staging.unclaimFailed(claim);
       return SKIPPED;
     }
 
@@ -300,7 +338,7 @@ export class TriggerSyncService {
       progress.step = 'pick';
       if (!(await this.triggers.markPicked(work))) {
         // FCUBS moved the trigger or the CIF changed: next pass decides
-        await this.giveBackClaim(work, key);
+        await this.giveBackClaim(work, claim);
         return SKIPPED;
       }
       progress.picked = true;
@@ -319,7 +357,7 @@ export class TriggerSyncService {
       ...(previousRequest !== undefined ? { previousRequest } : {}),
     });
     progress.step = 'complete';
-    return { outcome: await this.record(work, key, result), technical: false };
+    return { outcome: await this.record(work, claim, result), technical: false };
   }
 
   /** The row could not be claimed: someone else holds it, or the revision is done or failed. */
@@ -367,8 +405,8 @@ export class TriggerSyncService {
   }
 
   /** A claim given back before REIS was called: E again for a recheck, N for a new revision (nothing counted). */
-  private giveBackClaim(work: TriggerWork, key: StagingKey): Promise<boolean> {
-    return work.recheck ? this.staging.unclaimFailed(key) : this.staging.release(key);
+  private giveBackClaim(work: TriggerWork, claim: StagingClaim): Promise<boolean> {
+    return work.recheck ? this.staging.unclaimFailed(claim) : this.staging.release(claim);
   }
 
   /** Leaves the row and the trigger in a defined state after a failure at `progress.step`. */
@@ -388,9 +426,10 @@ export class TriggerSyncService {
       step: progress.step,
       error: code,
     });
-    if (progress.step === 'submit') {
+    const claim = progress.claim;
+    if (progress.step === 'submit' && claim) {
       // REIS may or may not have been reached: another attempt later.
-      const outcome = await this.retryOrGiveUp(work, key, {
+      const outcome = await this.retryOrGiveUp(work, claim, {
         response: { error: code, delivery: 'UNCERTAIN' },
       }).catch((): Outcome => 'failed');
       return { outcome, technical: false };
@@ -400,14 +439,18 @@ export class TriggerSyncService {
       return { outcome: 'failed', technical: true };
     }
     if (isTechnical(error)) {
-      if (progress.claimed) await this.releaseAfterTechnicalError(work, key, progress.picked, code);
+      if (claim) await this.releaseAfterTechnicalError(work, claim, progress.picked, code);
       return { outcome: 'failed', technical: true };
     }
     // The KYC itself cannot be sent (missing details, CIF mismatch): E, a corrected CIF comes back as U.
-    if (progress.claimed) {
-      const owned = await this.staging
-        .fail(key, { error: code.slice(0, 60), stage: 'VALIDATION' })
-        .catch(() => false);
+    if (claim) {
+      let owned: boolean;
+      try {
+        owned = await this.staging.fail(claim, { error: code.slice(0, 60), stage: 'VALIDATION' });
+      } catch (writeError) {
+        // the reason could not be stored: the row stays W (recovered as stale), the trigger is not touched
+        return { outcome: 'failed', technical: isTechnical(writeError) };
+      }
       if (!owned) {
         // the row is no longer ours (recovered and claimed again): its new owner decides, the trigger is not touched
         this.logger.warn({
@@ -429,14 +472,14 @@ export class TriggerSyncService {
    */
   private async releaseAfterTechnicalError(
     work: TriggerWork,
-    key: StagingKey,
+    claim: StagingClaim,
     picked: boolean,
     code: string,
   ): Promise<void> {
     await (
       picked
-        ? this.staging.scheduleRetry(key, { response: { error: code } })
-        : this.giveBackClaim(work, key)
+        ? this.staging.scheduleRetry(claim, { response: { error: code } })
+        : this.giveBackClaim(work, claim)
     ).catch(() => false);
   }
 
@@ -495,14 +538,14 @@ export class TriggerSyncService {
   /** Stores the workflow result on the staging row and decides retry / done. */
   private async record(
     work: TriggerWork,
-    key: StagingKey,
+    claim: StagingClaim,
     result: KycSubmissionResult,
   ): Promise<Outcome> {
     switch (result.outcome) {
       case 'ONBOARDED': {
         const pending = result.reisOnboardingStatus === ReisOnboardingStatus.PENDING;
         await this.completeWithFinal(
-          key,
+          claim,
           {
             status: StagingProcessStatus.SUCCESS,
             request: result.reisRequest,
@@ -515,9 +558,9 @@ export class TriggerSyncService {
       case 'FAILED': {
         const response = { error: result.code, stage: result.stage, detail: result.message };
         if (RETRYABLE.has(result.persistedStatus)) {
-          return this.retryOrGiveUp(work, key, { request: result.reisRequest, response });
+          return this.retryOrGiveUp(work, claim, { request: result.reisRequest, response });
         }
-        await this.staging.complete(key, {
+        await this.staging.complete(claim, {
           status: StagingProcessStatus.ERROR,
           request: result.reisRequest,
           response,
@@ -527,7 +570,7 @@ export class TriggerSyncService {
       }
       case 'DUPLICATE': {
         if (!ALREADY_AT_REIS.has(result.reason)) {
-          await this.staging.complete(key, {
+          await this.staging.complete(claim, {
             status: StagingProcessStatus.ERROR,
             response: { duplicate: result.reason },
           });
@@ -537,7 +580,7 @@ export class TriggerSyncService {
         // REIS already answered this revision (the staging row was recreated): restore its answer from the case.
         const c = result.kycCase;
         await this.completeWithFinal(
-          key,
+          claim,
           { status: StagingProcessStatus.SUCCESS, response: reisAnswerFromCase(c) },
           stagingWordFor(c.finalStatus, c.reisOnboardingStatus),
         );
@@ -548,31 +591,31 @@ export class TriggerSyncService {
 
   /** S with REIS_FINAL_STATUS (when given); if the table refuses that value, the row is stored without it. */
   private async completeWithFinal(
-    key: StagingKey,
+    claim: StagingClaim,
     done: { status: StagingProcessStatus.SUCCESS; request?: object; response?: object },
     finalStatus: StagingFinalWord | undefined,
   ): Promise<void> {
-    if (finalStatus === undefined) return this.staging.complete(key, done);
+    if (finalStatus === undefined) return this.staging.complete(claim, done);
     try {
-      await this.staging.complete(key, { ...done, finalStatus });
+      await this.staging.complete(claim, { ...done, finalStatus });
     } catch (error) {
       if (oracleErrorCode(error) === undefined) throw error;
       this.logger.warn({ event: 'flexcube.staging.finalStatusRefused', error: oraCode(error) });
-      await this.staging.complete(key, done);
+      await this.staging.complete(claim, done);
     }
   }
 
   /** Another attempt after the delay, or E when this was the last one. */
   private async retryOrGiveUp(
     work: TriggerWork,
-    key: StagingKey,
+    claim: StagingClaim,
     attempt: { request?: object; response: object },
   ): Promise<Outcome> {
     if (work.retryCount + 1 < this.options.maxAttempts) {
-      await this.staging.scheduleRetry(key, attempt);
+      await this.staging.scheduleRetry(claim, attempt);
       return 'retrying';
     }
-    await this.staging.complete(key, {
+    await this.staging.complete(claim, {
       status: StagingProcessStatus.ERROR,
       request: attempt.request,
       response: { ...attempt.response, attempts: work.retryCount + 1 },

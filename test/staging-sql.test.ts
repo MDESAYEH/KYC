@@ -80,6 +80,10 @@ describe('RESPONSE markers and status words (the UAT1 staging table already hold
   });
 });
 
+/** The ownership condition of every write of a claimed row. */
+const OWN =
+  "PROCESS_STATUS = :claimedStatus AND REQ_DATE = TO_DATE(:claimedAt, 'YYYY-MM-DD HH24:MI:SS')";
+
 describe('StagingSubmissionRepository SQL (binds checked like OracleSqlExecutor does)', () => {
   let db: RecordingSqlExecutor;
   let repo: StagingSubmissionRepository;
@@ -102,46 +106,93 @@ describe('StagingSubmissionRepository SQL (binds checked like OracleSqlExecutor 
     await assert.rejects(repo.insertNew(KEY, 'msg-1'), /ORA-00942/);
   });
 
-  it('claim / release / unclaimFailed move one row between two statuses', async () => {
-    const moves: [() => Promise<boolean>, string, string, string][] = [
-      [() => repo.claim(KEY), 'W', 'N', 'REQ_DATE = SYSDATE'],
-      [() => repo.release(KEY), 'N', 'W', 'REQ_DATE = NULL'],
-      [() => repo.unclaimFailed(KEY), 'E', 'W', 'RES_DATE = SYSDATE'],
+  it('claim: one UPDATE that returns its token; only when REQ_DATE is empty or older; null when not moved', async () => {
+    db.returning = { claimedAt: ['2026-12-22 10:15:00'] };
+    assert.deepEqual(await repo.claim(KEY), { key: KEY, at: '2026-12-22 10:15:00' });
+    assert.equal(db.statements.length, 1, 'no read after the write');
+    assert.equal(
+      flat(db.last.sql),
+      `UPDATE ${TABLE} SET PROCESS_STATUS = :targetStatus, REQ_DATE = SYSDATE WHERE KYC_REF_NO = :kycRefNo AND SEQ_NO = :seqNo ` +
+        `AND PROCESS_STATUS = :sourceStatus AND (REQ_DATE IS NULL OR REQ_DATE < SYSDATE) ` +
+        `RETURNING TO_CHAR(REQ_DATE, 'YYYY-MM-DD HH24:MI:SS') INTO :claimedAt`,
+    );
+    assert.deepEqual(db.last.binds, { ...KEY, targetStatus: 'W', sourceStatus: 'N' });
+
+    for (const [rowsAffected, tokens] of [
+      [0, []],
+      [1, []],
+      [1, ['a', 'b']],
+      [1, [null]],
+      [2, ['a', 'b']],
+    ] as [number, (string | null)[]][]) {
+      db.rowsAffected = rowsAffected;
+      db.returning = { claimedAt: tokens };
+      assert.equal(await repo.claim(KEY), null, JSON.stringify([rowsAffected, tokens]));
+    }
+  });
+
+  it('release / unclaimFailed: W -> N / E by the holder of the claim; release keeps REQ_DATE', async () => {
+    const claim = { key: KEY, at: '2026-12-22 10:15:00' };
+    const moves: [() => Promise<boolean>, string, string][] = [
+      [() => repo.release(claim), 'N', ''],
+      [() => repo.unclaimFailed(claim), 'E', ', RES_DATE = SYSDATE'],
     ];
-    for (const [move, target, source, extra] of moves) {
+    for (const [move, target, extra] of moves) {
       db.rowsAffected = 1;
       assert.equal(await move(), true);
-      const update = db.statements.filter((x) => x.kind === 'execute').at(-1) as typeof db.last;
       assert.equal(
-        flat(update.sql),
-        `UPDATE ${TABLE} SET PROCESS_STATUS = :targetStatus, ${extra} WHERE KYC_REF_NO = :kycRefNo AND SEQ_NO = :seqNo AND PROCESS_STATUS = :sourceStatus`,
+        flat(db.last.sql),
+        `UPDATE ${TABLE} SET PROCESS_STATUS = :targetStatus${extra} WHERE KYC_REF_NO = :kycRefNo AND SEQ_NO = :seqNo AND ${OWN}`,
       );
-      assert.deepEqual(update.binds, { ...KEY, targetStatus: target, sourceStatus: source });
+      assert.deepEqual(db.last.binds, {
+        ...KEY,
+        targetStatus: target,
+        claimedStatus: 'W',
+        claimedAt: claim.at,
+      });
+      assert.doesNotMatch(db.last.sql, /REQ_DATE = NULL/);
       db.rowsAffected = 0;
-      assert.equal(await move(), false);
+      assert.equal(await move(), false, 'the claim was lost: nothing changes');
+    }
+  });
+
+  it('every write of a claimed row needs a token: none, or an empty one, is refused before the database', async () => {
+    for (const bad of [undefined, null, { key: KEY }, { key: KEY, at: '' }] as never[]) {
+      const before = db.statements.length;
+      await assert.rejects(repo.release(bad), /without a claim token/);
+      await assert.rejects(repo.fail(bad, {}), /without a claim token/);
+      await assert.rejects(repo.scheduleRetry(bad, { response: {} }), /without a claim token/);
+      await assert.rejects(
+        repo.complete(bad, { status: StagingProcessStatus.SUCCESS }),
+        /without a claim token/,
+      );
+      await assert.rejects(repo.unclaimFailed(bad), /without a claim token/);
+      assert.equal(db.statements.length, before);
     }
   });
 
   it('uses the configured in-progress letter', async () => {
     const custom = new StagingSubmissionRepository(db, TABLE, 'X');
     await custom.claim(KEY);
-    assert.equal(db.statements.at(-2)?.binds.targetStatus, 'X');
+    assert.equal(db.last.binds.targetStatus, 'X');
+    await custom.release({ key: KEY, at: '2026-12-22 10:15:00' });
     assert.equal(db.last.binds.claimedStatus, 'X');
     await custom.recoverStale(5);
     assert.equal(db.last.binds.sourceStatus, 'X');
   });
 
   it('reclaimFailed: E (or N, a handed-back recheck claim) -> W only with one of the markers, RETRY_COUNT back to 0', async () => {
-    assert.equal(await repo.reclaimFailed(KEY), true);
-    const update = db.statements.at(-2) as typeof db.last;
+    db.returning = { claimedAt: ['2026-12-22 10:16:00'] };
+    assert.deepEqual(await repo.reclaimFailed(KEY), { key: KEY, at: '2026-12-22 10:16:00' });
     assert.equal(
-      flat(update.sql),
+      flat(db.last.sql),
       `UPDATE ${TABLE} SET PROCESS_STATUS = :targetStatus, REQ_DATE = SYSDATE, RETRY_COUNT = 0 ` +
         'WHERE KYC_REF_NO = :kycRefNo AND SEQ_NO = :seqNo AND PROCESS_STATUS IN (:sourceStatus, :recoveredStatus) ' +
         'AND (INSTR(RESPONSE, :validationMarker) > 0 OR INSTR(RESPONSE, :rejectedMarker) > 0 ' +
-        'OR INSTR(RESPONSE, :refusedAgainMarker) > 0)',
+        'OR INSTR(RESPONSE, :refusedAgainMarker) > 0) AND (REQ_DATE IS NULL OR REQ_DATE < SYSDATE) ' +
+        "RETURNING TO_CHAR(REQ_DATE, 'YYYY-MM-DD HH24:MI:SS') INTO :claimedAt",
     );
-    assert.deepEqual(update.binds, {
+    assert.deepEqual(db.last.binds, {
       ...KEY,
       targetStatus: 'W',
       sourceStatus: 'E',
@@ -150,49 +201,9 @@ describe('StagingSubmissionRepository SQL (binds checked like OracleSqlExecutor 
       rejectedMarker: '"error":"REIS_ONBOARDING_HTTP_ERROR"',
       refusedAgainMarker: '"duplicate":"PREVIOUS_ATTEMPT_FAILED"',
     });
-  });
-
-  it('claim ownership: every write of a claimed row also requires the REQ_DATE of that claim', async () => {
-    db.rows = [{ CLAIMED_AT: '2026-12-22 10:15:00' }];
-    assert.equal(await repo.claim(KEY), true);
-    assert.equal(
-      flat(db.last.sql),
-      `SELECT TO_CHAR(REQ_DATE, 'YYYY-MM-DD HH24:MI:SS') AS CLAIMED_AT FROM ${TABLE} WHERE KYC_REF_NO = :kycRefNo AND SEQ_NO = :seqNo AND PROCESS_STATUS = :claimedStatus`,
-    );
-    db.rows = [];
-    await repo.scheduleRetry(KEY, { response: { error: 'X' } });
-    assert.match(
-      flat(db.last.sql),
-      /AND PROCESS_STATUS = :sourceStatus AND REQ_DATE = TO_DATE\(:claimedAt, 'YYYY-MM-DD HH24:MI:SS'\)$/,
-    );
-    assert.equal(db.last.binds.claimedAt, '2026-12-22 10:15:00');
-    // the claim ended with that write: a later write of the row (a new claim) is not bound to it
-    db.rowsAffected = 1;
-    await repo.fail(KEY, { error: 'X' });
-    assert.doesNotMatch(flat(db.last.sql), /claimedAt/);
-
-    // a lost claim: the old owner's writes change nothing
-    db.rows = [{ CLAIMED_AT: '2026-12-22 10:15:00' }];
-    await repo.claim(KEY);
     db.rowsAffected = 0;
-    assert.equal(await repo.fail(KEY, { error: 'X' }), false);
-    assert.match(
-      flat(db.last.sql),
-      /AND PROCESS_STATUS = :sourceStatusWork AND REQ_DATE = TO_DATE/,
-    );
-    assert.equal(db.last.binds.sourceStatusNew, undefined);
-    db.rows = [{ CLAIMED_AT: '2026-12-22 10:15:00' }];
-    await repo.claim(KEY);
-    await assert.rejects(
-      repo.complete(KEY, { status: 'E' as never, response: {} }),
-      /no longer ours/,
-    );
-    db.rows = [{ CLAIMED_AT: '2026-12-22 10:15:00' }];
-    db.rowsAffected = 1;
-    await repo.claim(KEY);
-    db.rowsAffected = 0;
-    assert.equal(await repo.release(KEY), false);
-    assert.match(flat(db.last.sql), /REQ_DATE = TO_DATE\(:claimedAt/);
+    db.returning = { claimedAt: [] };
+    assert.equal(await repo.reclaimFailed(KEY), null);
   });
 
   it('alreadySent counts S rows of the revision', async () => {
@@ -253,26 +264,28 @@ describe('StagingSubmissionRepository SQL (binds checked like OracleSqlExecutor 
   });
 
   it('scheduleRetry / complete store only the given columns and count failed attempts', async () => {
-    await repo.scheduleRetry(KEY, { request: { a: 1 }, response: { error: 'X' } });
+    const claim = { key: KEY, at: '2026-12-22 10:15:00' };
+    const own = { claimedStatus: 'W', claimedAt: claim.at };
+    await repo.scheduleRetry(claim, { request: { a: 1 }, response: { error: 'X' } });
     assert.equal(
       flat(db.last.sql),
       `UPDATE ${TABLE} SET PROCESS_STATUS = :targetStatus, REQUEST = :requestJson, RESPONSE = :responseJson, ` +
         'RETRY_COUNT = NVL(RETRY_COUNT, 0) + :retryIncrement, RES_DATE = SYSDATE ' +
-        'WHERE KYC_REF_NO = :kycRefNo AND SEQ_NO = :seqNo AND PROCESS_STATUS = :sourceStatus',
+        `WHERE KYC_REF_NO = :kycRefNo AND SEQ_NO = :seqNo AND ${OWN}`,
     );
     assert.deepEqual(db.last.binds, {
       ...KEY,
       targetStatus: 'N',
-      sourceStatus: 'W',
       retryIncrement: 1,
+      ...own,
       requestJson: '{"a":1}',
       responseJson: '{"error":"X"}',
     });
 
-    await repo.scheduleRetry(KEY, { response: { error: 'Y' } });
+    await repo.scheduleRetry(claim, { response: { error: 'Y' } });
     assert.ok(!db.last.sql.includes('REQUEST'));
 
-    await repo.complete(KEY, {
+    await repo.complete(claim, {
       status: StagingProcessStatus.SUCCESS,
       response: { status: 'PENDING' },
       finalStatus: 'PENDING',
@@ -281,36 +294,70 @@ describe('StagingSubmissionRepository SQL (binds checked like OracleSqlExecutor 
     assert.deepEqual(db.last.binds, {
       ...KEY,
       targetStatus: 'S',
-      sourceStatus: 'W',
       retryIncrement: 0,
+      ...own,
       responseJson: '{"status":"PENDING"}',
       finalWord: 'PENDING',
     });
 
-    await repo.complete(KEY, { status: StagingProcessStatus.ERROR, response: { error: 'Z' } });
+    await repo.complete(claim, { status: StagingProcessStatus.ERROR, response: { error: 'Z' } });
     assert.equal(db.last.binds.targetStatus, 'E');
     assert.equal(db.last.binds.retryIncrement, 1);
 
     db.rowsAffected = 0;
     await assert.rejects(
-      repo.complete(KEY, { status: StagingProcessStatus.SUCCESS }),
-      /Staging row is not in progress/,
+      repo.complete(claim, { status: StagingProcessStatus.SUCCESS }),
+      /Staging row is not in progress \(or no longer ours\)/,
     );
+    await assert.rejects(repo.scheduleRetry(claim, { response: {} }), /no longer ours/);
   });
 
-  it('fail: N or W -> E with the reason as RESPONSE', async () => {
-    assert.equal(await repo.fail(KEY, { error: 'MAX_ATTEMPTS_REACHED' }), true);
-    assert.match(
+  it('fail: W -> E with the reason as RESPONSE, only by the holder of the claim', async () => {
+    const claim = { key: KEY, at: '2026-12-22 10:15:00' };
+    assert.equal(await repo.fail(claim, { error: 'X' }), true);
+    assert.equal(
       flat(db.last.sql),
-      /AND PROCESS_STATUS IN \(:sourceStatusNew, :sourceStatusWork\)$/,
+      `UPDATE ${TABLE} SET PROCESS_STATUS = :targetStatus, RESPONSE = :responseJson, RES_DATE = SYSDATE ` +
+        `WHERE KYC_REF_NO = :kycRefNo AND SEQ_NO = :seqNo AND ${OWN}`,
+    );
+    assert.deepEqual(db.last.binds, {
+      ...KEY,
+      targetStatus: 'E',
+      responseJson: '{"error":"X"}',
+      claimedStatus: 'W',
+      claimedAt: claim.at,
+    });
+    db.rowsAffected = 0;
+    assert.equal(await repo.fail(claim, { error: 'X' }), false);
+  });
+
+  it('failNew: N -> E only as the retry pass read it (RETRY_COUNT, REQ_DATE) and at the attempt limit', async () => {
+    const seen = { retryCount: 5, reqDate: '2026-12-22 10:15:00' };
+    assert.equal(await repo.failNew(KEY, { error: 'MAX_ATTEMPTS_REACHED' }, seen, 5), true);
+    assert.equal(
+      flat(db.last.sql),
+      `UPDATE ${TABLE} SET PROCESS_STATUS = :targetStatus, RESPONSE = :responseJson, RES_DATE = SYSDATE ` +
+        'WHERE KYC_REF_NO = :kycRefNo AND SEQ_NO = :seqNo AND PROCESS_STATUS = :sourceStatus ' +
+        'AND NVL(RETRY_COUNT, 0) = :seenRetryCount AND NVL(RETRY_COUNT, 0) >= :maxAttempts ' +
+        "AND REQ_DATE = TO_DATE(:seenReqDate, 'YYYY-MM-DD HH24:MI:SS')",
     );
     assert.deepEqual(db.last.binds, {
       ...KEY,
       targetStatus: 'E',
       responseJson: '{"error":"MAX_ATTEMPTS_REACHED"}',
-      sourceStatusNew: 'N',
-      sourceStatusWork: 'W',
+      sourceStatus: 'N',
+      seenRetryCount: 5,
+      maxAttempts: 5,
+      seenReqDate: seen.reqDate,
     });
+    assert.doesNotMatch(db.last.sql, /:sourceStatusWork|PROCESS_STATUS IN/);
+
+    await repo.failNew(KEY, {}, { retryCount: 5, reqDate: null }, 5);
+    assert.match(flat(db.last.sql), /AND REQ_DATE IS NULL$/);
+    assert.equal(db.last.binds.seenReqDate, undefined);
+
+    db.rowsAffected = 0;
+    assert.equal(await repo.failNew(KEY, {}, seen, 5), false);
   });
 
   it('recoverStale: only our own stale W rows, counted as an attempt', async () => {
@@ -325,9 +372,11 @@ describe('StagingSubmissionRepository SQL (binds checked like OracleSqlExecutor 
   });
 
   it('binds JSON (CLOB) values directly, never inside a SQL function', async () => {
-    await repo.scheduleRetry(KEY, { request: {}, response: {} });
-    await repo.complete(KEY, { status: StagingProcessStatus.SUCCESS, request: {}, response: {} });
-    await repo.fail(KEY, {});
+    const claim = { key: KEY, at: '2026-12-22 10:15:00' };
+    await repo.scheduleRetry(claim, { request: {}, response: {} });
+    await repo.complete(claim, { status: StagingProcessStatus.SUCCESS, request: {}, response: {} });
+    await repo.fail(claim, {});
+    await repo.failNew(KEY, {}, { retryCount: 5, reqDate: null }, 5);
     await repo.repairDuplicateResponse(KEY, {});
     for (const { sql } of db.statements) {
       assert.doesNotMatch(sql, /\w+\(\s*:(requestJson|responseJson)/);

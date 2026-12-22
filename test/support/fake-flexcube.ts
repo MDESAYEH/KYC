@@ -17,6 +17,8 @@ import {
 import { assertValidBinds } from '../../src/flexcube/staging/sql-binds';
 import {
   StagingKey,
+  StagingClaim,
+  StagingSnapshot,
   StagingSubmissionRepository,
 } from '../../src/flexcube/staging/staging-submission.repository';
 
@@ -268,6 +270,7 @@ export class FakeTriggerSource implements TriggerPort {
           stagingRows: 1,
           higherRows: 0,
           retryCount: row.retryCount,
+          stagingReqDate: row.claimedAt === undefined ? null : String(row.claimedAt),
           picked: true,
           recheck: false,
         })),
@@ -383,31 +386,41 @@ type StagingPort = Pick<
   | 'scheduleRetry'
   | 'complete'
   | 'fail'
+  | 'failNew'
   | 'recoverStale'
   | 'lastAnsweredRequest'
 >;
 type CompleteOutcome = Parameters<StagingSubmissionRepository['complete']>[1];
 
-/** StagingSubmissionRepository over FakeFlexcube (in-progress status W). */
+/**
+ * StagingSubmissionRepository over FakeFlexcube (in-progress status W). Like the repository: a claim returns its
+ * token (REQ_DATE = the fake SYSDATE, `db.seconds`), only when REQ_DATE is empty or older; every later write needs
+ * the token (W and the same REQ_DATE). Nothing is remembered between calls.
+ */
 export class FakeStaging implements StagingPort {
   /** Added to what recoverStale reports. */
   staleRows = 0;
-  /** Claims older than STALE_CLAIM_MINUTES (REQ_DATE is not modelled: expireClaims marks them). */
+  /** Claims older than STALE_CLAIM_MINUTES (REQ_DATE age is not modelled: expireClaims marks them). */
   private readonly expired = new Set<string>();
-  /** Like the repository: REQ_DATE of this process's claim per row; later writes require it. */
-  private readonly claims = new Map<string, number | undefined>();
-
-  /** The row is still ours (no claim remembered = no condition). Ends the claim. */
-  private owns(key: StagingKey): boolean {
-    const k = this.db.keyOf(key);
-    if (!this.claims.has(k)) return true;
-    const at = this.claims.get(k);
-    this.claims.delete(k);
-    const row = this.db.row(key.kycRefNo, key.seqNo);
-    return row?.status === 'W' && row.claimedAt === at;
-  }
 
   constructor(private readonly db: FakeFlexcube) {}
+
+  /** The claim still holds its row: W and the REQ_DATE it wrote. */
+  private holds(claim: StagingClaim): StagingRow | undefined {
+    if (typeof claim?.at !== 'string' || claim.at === '') {
+      throw new Error('Staging write without a claim token');
+    }
+    const row = this.db.row(claim.key.kycRefNo, claim.key.seqNo);
+    return row?.status === 'W' && String(row.claimedAt) === claim.at ? row : undefined;
+  }
+
+  /** REQ_DATE = SYSDATE only when empty or older (a second claim in the same second waits). */
+  private stamp(row: StagingRow, key: StagingKey): StagingClaim | null {
+    const now = this.db.now();
+    if (row.claimedAt !== undefined && row.claimedAt >= now) return null;
+    row.claimedAt = now;
+    return { key: { ...key }, at: String(now) };
+  }
 
   /** The W rows of now are older than STALE_CLAIM_MINUTES: the next recoverStale hands back ours. */
   expireClaims(): void {
@@ -424,27 +437,26 @@ export class FakeStaging implements StagingPort {
     });
   }
 
-  claim(key: StagingKey): Promise<boolean> {
+  claim(key: StagingKey): Promise<StagingClaim | null> {
     return this.db.run('staging.claim', [key], () => {
-      const moved = this.move(key, ['N'], 'W');
       const row = this.db.row(key.kycRefNo, key.seqNo);
-      if (moved && row) {
-        row.claimedAt = this.db.now();
-        this.claims.set(this.db.keyOf(key), row.claimedAt);
-      }
-      return moved;
+      if (!row || row.status !== 'N') return null;
+      const claim = this.stamp(row, key);
+      if (claim) row.status = 'W';
+      return claim;
     });
   }
 
-  release(key: StagingKey): Promise<boolean> {
-    return this.db.run(
-      'staging.release',
-      [key],
-      () => this.owns(key) && this.move(key, ['W'], 'N'),
-    );
+  release(claim: StagingClaim): Promise<boolean> {
+    return this.db.run('staging.release', [claim.key], () => {
+      const row = this.holds(claim);
+      if (!row) return false;
+      row.status = 'N';
+      return true;
+    });
   }
 
-  reclaimFailed(key: StagingKey): Promise<boolean> {
+  reclaimFailed(key: StagingKey): Promise<StagingClaim | null> {
     return this.db.run('staging.reclaimFailed', [key], () => {
       const row = this.db.row(key.kycRefNo, key.seqNo);
       if (
@@ -452,13 +464,13 @@ export class FakeStaging implements StagingPort {
         !['E', 'N'].includes(row.status) ||
         !RECHECK_TEXT.some((m) => (row.response ?? '').includes(m))
       ) {
-        return false;
+        return null;
       }
+      const claim = this.stamp(row, key);
+      if (!claim) return null;
       row.status = 'W';
       row.retryCount = 0;
-      row.claimedAt = this.db.now();
-      this.claims.set(this.db.keyOf(key), row.claimedAt);
-      return true;
+      return claim;
     });
   }
 
@@ -505,31 +517,60 @@ export class FakeStaging implements StagingPort {
     });
   }
 
-  unclaimFailed(key: StagingKey): Promise<boolean> {
-    return this.db.run(
-      'staging.unclaimFailed',
-      [key],
-      () => this.owns(key) && this.move(key, ['W'], 'E'),
+  unclaimFailed(claim: StagingClaim): Promise<boolean> {
+    return this.db.run('staging.unclaimFailed', [claim.key], () => {
+      const row = this.holds(claim);
+      if (!row) return false;
+      row.status = 'E';
+      row.resDate = this.db.tick();
+      return true;
+    });
+  }
+
+  scheduleRetry(
+    claim: StagingClaim,
+    attempt: { request?: object; response: object },
+  ): Promise<void> {
+    return this.db.run('staging.scheduleRetry', [claim.key, attempt], () =>
+      this.finish(claim, 'N', attempt, true),
     );
   }
 
-  scheduleRetry(key: StagingKey, attempt: { request?: object; response: object }): Promise<void> {
-    return this.db.run('staging.scheduleRetry', [key, attempt], () =>
-      this.finish(key, 'N', attempt, true),
+  complete(claim: StagingClaim, outcome: CompleteOutcome): Promise<void> {
+    return this.db.run('staging.complete', [claim.key, outcome], () =>
+      this.finish(claim, outcome.status, outcome, outcome.status === 'E'),
     );
   }
 
-  complete(key: StagingKey, outcome: CompleteOutcome): Promise<void> {
-    return this.db.run('staging.complete', [key, outcome], () =>
-      this.finish(key, outcome.status, outcome, outcome.status === 'E'),
-    );
+  fail(claim: StagingClaim, response: object): Promise<boolean> {
+    return this.db.run('staging.fail', [claim.key, response], () => {
+      const row = this.holds(claim);
+      if (!row) return false;
+      row.status = 'E';
+      row.response = JSON.stringify(response);
+      row.resDate = this.db.tick();
+      return true;
+    });
   }
 
-  fail(key: StagingKey, response: object): Promise<boolean> {
-    return this.db.run('staging.fail', [key, response], () => {
-      if (!this.owns(key)) return false;
+  failNew(
+    key: StagingKey,
+    response: object,
+    seen: StagingSnapshot,
+    maxAttempts: number,
+  ): Promise<boolean> {
+    return this.db.run('staging.failNew', [key, response, seen, maxAttempts], () => {
       const row = this.db.row(key.kycRefNo, key.seqNo);
-      if (!row || !['N', 'W'].includes(row.status)) return false;
+      const reqDate = row?.claimedAt === undefined ? null : String(row.claimedAt);
+      if (
+        !row ||
+        row.status !== 'N' ||
+        row.retryCount !== seen.retryCount ||
+        row.retryCount < maxAttempts ||
+        reqDate !== seen.reqDate
+      ) {
+        return false;
+      }
       row.status = 'E';
       row.response = JSON.stringify(response);
       row.resDate = this.db.tick();
@@ -547,9 +588,13 @@ export class FakeStaging implements StagingPort {
     });
   }
 
-  /** Our expired W rows -> N, counted as an attempt. */
+  /**
+   * Our expired W rows -> N, counted as an attempt (REQ_DATE kept, like the repository). It opens every pass: the
+   * fake SYSDATE moves on one second here, as passes are at least one poll interval apart.
+   */
   recoverStale(minutes: number): Promise<number> {
     return this.db.run('staging.recoverStale', [minutes], () => {
+      this.db.seconds += 1;
       let recovered = 0;
       for (const key of this.expired) {
         const row = this.db.staging.get(key);
@@ -565,23 +610,14 @@ export class FakeStaging implements StagingPort {
     });
   }
 
-  private move(key: StagingKey, from: string[], to: string): boolean {
-    const row = this.db.row(key.kycRefNo, key.seqNo);
-    if (!row || !from.includes(row.status)) return false;
-    row.status = to;
-    if (to === 'E') row.resDate = this.db.tick();
-    return true;
-  }
-
   private finish(
-    key: StagingKey,
+    claim: StagingClaim,
     target: string,
     data: { request?: object; response?: object; finalStatus?: string },
     countAttempt: boolean,
   ): void {
-    if (!this.owns(key)) throw new Error('Staging row is not in progress (or no longer ours)');
-    const row = this.db.row(key.kycRefNo, key.seqNo);
-    if (!row || row.status !== 'W') throw new Error('Staging row is not in progress');
+    const row = this.holds(claim);
+    if (!row) throw new Error('Staging row is not in progress (or no longer ours)');
     row.status = target;
     if (data.request !== undefined) row.request = JSON.stringify(data.request);
     if (data.response !== undefined) row.response = JSON.stringify(data.response);

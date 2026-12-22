@@ -16,7 +16,8 @@ import {
  *     PROCESS_STATUS     N new | W in progress | S success (REIS answered) | E failure
  *     REIS_FINAL_STATUS  CLEAN | PENDING | BLOCKED (FLEXCUBE authorizes accounts only for CLEAN)
  *     RETRY_COUNT        retry attempts for the same submission
- *     REQ_DATE           when the request was sent (set when the row is claimed)
+ *     REQ_DATE           time of the latest claim (the claim token); kept when a claim is released (Abhilash 22/12/2026:
+ *                        FLEXCUBE does not use it)
  *     RES_DATE           when the submission completed (S or E)
  */
 /**
@@ -69,6 +70,25 @@ export interface IFlexcubeSqlExecutor {
   /** Runs a SELECT with named binds; rows are objects keyed by upper-case column name. */
   query(sql: string, binds: SqlBinds): Promise<SqlRow[]>;
 }
+
+/** The executor of the staging repository: also DML with RETURNING (the claim token). */
+export interface IFlexcubeReturningExecutor extends IFlexcubeSqlExecutor {
+  /**
+   * Runs one DML statement with `RETURNING ... INTO :name` and commits it. `outNames` are the out binds (text); each
+   * comes back as the list of values the statement returned (one per row changed).
+   */
+  executeReturning(
+    sql: string,
+    binds: SqlBinds,
+    outNames: readonly string[],
+  ): Promise<{ rowsAffected: number; out: Record<string, (string | null)[]> }>;
+}
+
+/** The executor supports DML with RETURNING (the staging repository's claim token). */
+export const isReturningExecutor = (
+  executor: IFlexcubeSqlExecutor,
+): executor is IFlexcubeReturningExecutor =>
+  typeof (executor as Partial<IFlexcubeReturningExecutor>).executeReturning === 'function';
 
 /** Oracle unique-constraint violation (ORA-00001). */
 export function isUniqueViolation(error: unknown): boolean {

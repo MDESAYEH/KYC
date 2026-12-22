@@ -15,6 +15,7 @@ import {
   assertSafeTableName,
   FLEXCUBE_SQL_EXECUTOR,
   IFlexcubeSqlExecutor,
+  isReturningExecutor,
 } from '../flexcube/staging/flexcube-staging';
 import {
   assertSafeStatusCode,
@@ -84,6 +85,14 @@ export interface TriggerSyncDeps {
  * The trigger-table poller, or null when FLEXCUBE_POLL_ENABLED is not true. Startup fails on a missing FLEXCUBE
  * database or on any invalid poller setting (all of them listed: triggerSyncConfigProblems).
  */
+/** The staging repository needs RETURNING (claim tokens): the Oracle executor has it. */
+function returningExecutor(executor: IFlexcubeSqlExecutor) {
+  if (!isReturningExecutor(executor)) {
+    throw new FlexcubeSyncConfigError('the FLEXCUBE SQL executor does not support RETURNING');
+  }
+  return executor;
+}
+
 export function createTriggerSync(
   executor: IFlexcubeSqlExecutor | null,
   deps: TriggerSyncDeps,
@@ -106,7 +115,7 @@ export function createTriggerSync(
     ),
     new FlexcubeKycSource(executor, flexcube.keypersonTypeColumn),
     new StagingSubmissionRepository(
-      executor,
+      returningExecutor(executor),
       flexcube.stagingTable,
       flexcube.stagingStatusInProgress,
     ),

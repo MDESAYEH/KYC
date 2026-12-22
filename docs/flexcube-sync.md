@@ -42,6 +42,17 @@ staging row N (new MSGID, RETRY_COUNT 0) -> claimed W -> KYC details read -> tri
    PENDING -> REIS_FINAL_STATUS = PENDING, replaced by CLEAN / BLOCKED when the /customerStatus callback arrives
 ```
 
+## Claim token (Codex review 22/12/2026)
+
+A claim (`N -> W`, or `E -> W` for a recheck) is one UPDATE that sets `REQ_DATE = SYSDATE` and returns that value
+(`RETURNING ... INTO`): the claim token. It is made only when `REQ_DATE` is empty or older than `SYSDATE`, so two claims
+of one row never share a token (a claim in the same second as the row's `REQ_DATE` waits for the next pass). Every
+later write of the row (release, unclaim, retry, complete, fail) requires `PROCESS_STATUS = W AND REQ_DATE = <token>`;
+a write without a token is refused before the database. Nothing is kept in memory. A release keeps `REQ_DATE`
+(Abhilash 22/12/2026: FLEXCUBE does not use it). A retry at its attempt limit is failed (`failNew`) only while the row
+is still `N` with the `RETRY_COUNT` and `REQ_DATE` the retry pass read; otherwise neither the row nor the trigger is
+touched (`flexcube.trigger.claimHeldElsewhere`). A lost claim or a database error never changes the trigger.
+
 ## Failures and retries
 
 | Failure | Staging row | Trigger | Next |

@@ -5,7 +5,7 @@ import { YesNoResidentParser } from '../../src/flexcube/flexcube-resident-parser
 import { FlexcubeToCanonicalMapper } from '../../src/flexcube/flexcube-to-canonical.mapper';
 import { IFlexcubeStatusUpdater } from '../../src/flexcube/flexcube.interfaces';
 import {
-  IFlexcubeSqlExecutor,
+  IFlexcubeReturningExecutor,
   SqlBinds,
   SqlRow,
 } from '../../src/flexcube/staging/flexcube-staging';
@@ -294,7 +294,7 @@ export interface RecordedStatement {
  * IFlexcubeSqlExecutor that records every statement and checks it with assertValidBinds first, like
  * OracleSqlExecutor does (reserved-word or missing / extra binds fail here, offline).
  */
-export class RecordingSqlExecutor implements IFlexcubeSqlExecutor {
+export class RecordingSqlExecutor implements IFlexcubeReturningExecutor {
   readonly statements: RecordedStatement[] = [];
   rowsAffected = 1;
   rows: SqlRow[] = [];
@@ -305,6 +305,25 @@ export class RecordingSqlExecutor implements IFlexcubeSqlExecutor {
     this.statements.push({ kind: 'execute', sql, binds: { ...binds } });
     if (this.failWith) throw this.failWith;
     return { rowsAffected: this.rowsAffected };
+  }
+
+  /** Value(s) returned by executeReturning per out bind (default: one token when a row changed). */
+  returning: Record<string, (string | null)[]> | null = null;
+
+  async executeReturning(
+    sql: string,
+    binds: SqlBinds,
+    outNames: readonly string[],
+  ): Promise<{ rowsAffected: number; out: Record<string, (string | null)[]> }> {
+    assertValidBinds(sql, { ...binds, ...Object.fromEntries(outNames.map((n) => [n, ''])) });
+    this.statements.push({ kind: 'execute', sql, binds: { ...binds } });
+    if (this.failWith) throw this.failWith;
+    const out =
+      this.returning ??
+      Object.fromEntries(
+        outNames.map((n) => [n, this.rowsAffected === 1 ? ['2026-12-22 10:00:00'] : []]),
+      );
+    return { rowsAffected: this.rowsAffected, out };
   }
 
   async query(sql: string, binds: SqlBinds): Promise<SqlRow[]> {

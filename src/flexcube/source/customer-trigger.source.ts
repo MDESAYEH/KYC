@@ -43,6 +43,11 @@ export interface TriggerWork {
   higherRows: number;
   /** Failed attempts already counted on the staging row. */
   retryCount: number;
+  /**
+   * Retry pass only: the staging row's REQ_DATE as read ('YYYY-MM-DD HH24:MI:SS', null when empty). A row refused at
+   * its attempt limit is failed only while it is still exactly as read (failNew).
+   */
+  stagingReqDate?: string | null;
   /** The trigger is already P (a retry): it is not picked again. */
   picked: boolean;
   /**
@@ -143,7 +148,8 @@ export const readyRevaluationsSql = (stagingTable: string, corporate: boolean): 
  */
 export const retryDueSql = (stagingTable: string, corporate: boolean): string =>
   `SELECT t.CUSTOMER_NO, t.KYC_REF_NO, s.SEQ_NO, m.KYC_CUST_TYPE,
-          NVL(s.RETRY_COUNT, 0) AS RETRY_COUNT
+          NVL(s.RETRY_COUNT, 0) AS RETRY_COUNT,
+          TO_CHAR(s.REQ_DATE, 'YYYY-MM-DD HH24:MI:SS') AS REQ_DATE_TOKEN
      FROM ${stagingTable} s
      JOIN ${customerTriggerTable} t ON t.KYC_REF_NO = s.KYC_REF_NO
      JOIN STTM_KYC_MASTER m ON m.KYC_REF_NO = t.KYC_REF_NO
@@ -221,6 +227,9 @@ const toWork = (r: SqlRow, picked: boolean, recheck = false): TriggerWork => ({
   picked,
   recheck,
   ...(recheck && r.PREVIOUS_REQUEST != null ? { previousRequest: String(r.PREVIOUS_REQUEST) } : {}),
+  ...('REQ_DATE_TOKEN' in r
+    ? { stagingReqDate: r.REQ_DATE_TOKEN == null ? null : String(r.REQ_DATE_TOKEN) }
+    : {}),
 });
 
 /** An R row: a new SEQ_NO, or the open N row a previous pass handed back. */
