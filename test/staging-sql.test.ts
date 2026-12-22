@@ -111,11 +111,12 @@ describe('StagingSubmissionRepository SQL (binds checked like OracleSqlExecutor 
     for (const [move, target, source, extra] of moves) {
       db.rowsAffected = 1;
       assert.equal(await move(), true);
+      const update = db.statements.filter((x) => x.kind === 'execute').at(-1) as typeof db.last;
       assert.equal(
-        flat(db.last.sql),
+        flat(update.sql),
         `UPDATE ${TABLE} SET PROCESS_STATUS = :targetStatus, ${extra} WHERE KYC_REF_NO = :kycRefNo AND SEQ_NO = :seqNo AND PROCESS_STATUS = :sourceStatus`,
       );
-      assert.deepEqual(db.last.binds, { ...KEY, targetStatus: target, sourceStatus: source });
+      assert.deepEqual(update.binds, { ...KEY, targetStatus: target, sourceStatus: source });
       db.rowsAffected = 0;
       assert.equal(await move(), false);
     }
@@ -124,21 +125,23 @@ describe('StagingSubmissionRepository SQL (binds checked like OracleSqlExecutor 
   it('uses the configured in-progress letter', async () => {
     const custom = new StagingSubmissionRepository(db, TABLE, 'X');
     await custom.claim(KEY);
-    assert.equal(db.last.binds.targetStatus, 'X');
+    assert.equal(db.statements.at(-2)?.binds.targetStatus, 'X');
+    assert.equal(db.last.binds.claimedStatus, 'X');
     await custom.recoverStale(5);
     assert.equal(db.last.binds.sourceStatus, 'X');
   });
 
   it('reclaimFailed: E (or N, a handed-back recheck claim) -> W only with one of the markers, RETRY_COUNT back to 0', async () => {
     assert.equal(await repo.reclaimFailed(KEY), true);
+    const update = db.statements.at(-2) as typeof db.last;
     assert.equal(
-      flat(db.last.sql),
+      flat(update.sql),
       `UPDATE ${TABLE} SET PROCESS_STATUS = :targetStatus, REQ_DATE = SYSDATE, RETRY_COUNT = 0 ` +
         'WHERE KYC_REF_NO = :kycRefNo AND SEQ_NO = :seqNo AND PROCESS_STATUS IN (:sourceStatus, :recoveredStatus) ' +
         'AND (INSTR(RESPONSE, :validationMarker) > 0 OR INSTR(RESPONSE, :rejectedMarker) > 0 ' +
         'OR INSTR(RESPONSE, :refusedAgainMarker) > 0)',
     );
-    assert.deepEqual(db.last.binds, {
+    assert.deepEqual(update.binds, {
       ...KEY,
       targetStatus: 'W',
       sourceStatus: 'E',
@@ -147,6 +150,49 @@ describe('StagingSubmissionRepository SQL (binds checked like OracleSqlExecutor 
       rejectedMarker: '"error":"REIS_ONBOARDING_HTTP_ERROR"',
       refusedAgainMarker: '"duplicate":"PREVIOUS_ATTEMPT_FAILED"',
     });
+  });
+
+  it('claim ownership: every write of a claimed row also requires the REQ_DATE of that claim', async () => {
+    db.rows = [{ CLAIMED_AT: '2026-12-22 10:15:00' }];
+    assert.equal(await repo.claim(KEY), true);
+    assert.equal(
+      flat(db.last.sql),
+      `SELECT TO_CHAR(REQ_DATE, 'YYYY-MM-DD HH24:MI:SS') AS CLAIMED_AT FROM ${TABLE} WHERE KYC_REF_NO = :kycRefNo AND SEQ_NO = :seqNo AND PROCESS_STATUS = :claimedStatus`,
+    );
+    db.rows = [];
+    await repo.scheduleRetry(KEY, { response: { error: 'X' } });
+    assert.match(
+      flat(db.last.sql),
+      /AND PROCESS_STATUS = :sourceStatus AND REQ_DATE = TO_DATE\(:claimedAt, 'YYYY-MM-DD HH24:MI:SS'\)$/,
+    );
+    assert.equal(db.last.binds.claimedAt, '2026-12-22 10:15:00');
+    // the claim ended with that write: a later write of the row (a new claim) is not bound to it
+    db.rowsAffected = 1;
+    await repo.fail(KEY, { error: 'X' });
+    assert.doesNotMatch(flat(db.last.sql), /claimedAt/);
+
+    // a lost claim: the old owner's writes change nothing
+    db.rows = [{ CLAIMED_AT: '2026-12-22 10:15:00' }];
+    await repo.claim(KEY);
+    db.rowsAffected = 0;
+    assert.equal(await repo.fail(KEY, { error: 'X' }), false);
+    assert.match(
+      flat(db.last.sql),
+      /AND PROCESS_STATUS = :sourceStatusWork AND REQ_DATE = TO_DATE/,
+    );
+    assert.equal(db.last.binds.sourceStatusNew, undefined);
+    db.rows = [{ CLAIMED_AT: '2026-12-22 10:15:00' }];
+    await repo.claim(KEY);
+    await assert.rejects(
+      repo.complete(KEY, { status: 'E' as never, response: {} }),
+      /no longer ours/,
+    );
+    db.rows = [{ CLAIMED_AT: '2026-12-22 10:15:00' }];
+    db.rowsAffected = 1;
+    await repo.claim(KEY);
+    db.rowsAffected = 0;
+    assert.equal(await repo.release(KEY), false);
+    assert.match(flat(db.last.sql), /REQ_DATE = TO_DATE\(:claimedAt/);
   });
 
   it('alreadySent counts S rows of the revision', async () => {

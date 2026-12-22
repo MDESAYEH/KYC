@@ -394,6 +394,18 @@ export class FakeStaging implements StagingPort {
   staleRows = 0;
   /** Claims older than STALE_CLAIM_MINUTES (REQ_DATE is not modelled: expireClaims marks them). */
   private readonly expired = new Set<string>();
+  /** Like the repository: REQ_DATE of this process's claim per row; later writes require it. */
+  private readonly claims = new Map<string, number | undefined>();
+
+  /** The row is still ours (no claim remembered = no condition). Ends the claim. */
+  private owns(key: StagingKey): boolean {
+    const k = this.db.keyOf(key);
+    if (!this.claims.has(k)) return true;
+    const at = this.claims.get(k);
+    this.claims.delete(k);
+    const row = this.db.row(key.kycRefNo, key.seqNo);
+    return row?.status === 'W' && row.claimedAt === at;
+  }
 
   constructor(private readonly db: FakeFlexcube) {}
 
@@ -416,13 +428,20 @@ export class FakeStaging implements StagingPort {
     return this.db.run('staging.claim', [key], () => {
       const moved = this.move(key, ['N'], 'W');
       const row = this.db.row(key.kycRefNo, key.seqNo);
-      if (moved && row) row.claimedAt = this.db.now();
+      if (moved && row) {
+        row.claimedAt = this.db.now();
+        this.claims.set(this.db.keyOf(key), row.claimedAt);
+      }
       return moved;
     });
   }
 
   release(key: StagingKey): Promise<boolean> {
-    return this.db.run('staging.release', [key], () => this.move(key, ['W'], 'N'));
+    return this.db.run(
+      'staging.release',
+      [key],
+      () => this.owns(key) && this.move(key, ['W'], 'N'),
+    );
   }
 
   reclaimFailed(key: StagingKey): Promise<boolean> {
@@ -437,6 +456,8 @@ export class FakeStaging implements StagingPort {
       }
       row.status = 'W';
       row.retryCount = 0;
+      row.claimedAt = this.db.now();
+      this.claims.set(this.db.keyOf(key), row.claimedAt);
       return true;
     });
   }
@@ -485,7 +506,11 @@ export class FakeStaging implements StagingPort {
   }
 
   unclaimFailed(key: StagingKey): Promise<boolean> {
-    return this.db.run('staging.unclaimFailed', [key], () => this.move(key, ['W'], 'E'));
+    return this.db.run(
+      'staging.unclaimFailed',
+      [key],
+      () => this.owns(key) && this.move(key, ['W'], 'E'),
+    );
   }
 
   scheduleRetry(key: StagingKey, attempt: { request?: object; response: object }): Promise<void> {
@@ -502,6 +527,7 @@ export class FakeStaging implements StagingPort {
 
   fail(key: StagingKey, response: object): Promise<boolean> {
     return this.db.run('staging.fail', [key, response], () => {
+      if (!this.owns(key)) return false;
       const row = this.db.row(key.kycRefNo, key.seqNo);
       if (!row || !['N', 'W'].includes(row.status)) return false;
       row.status = 'E';
@@ -553,6 +579,7 @@ export class FakeStaging implements StagingPort {
     data: { request?: object; response?: object; finalStatus?: string },
     countAttempt: boolean,
   ): void {
+    if (!this.owns(key)) throw new Error('Staging row is not in progress (or no longer ours)');
     const row = this.db.row(key.kycRefNo, key.seqNo);
     if (!row || row.status !== 'W') throw new Error('Staging row is not in progress');
     row.status = target;

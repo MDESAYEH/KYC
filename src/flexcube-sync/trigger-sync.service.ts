@@ -405,9 +405,19 @@ export class TriggerSyncService {
     }
     // The KYC itself cannot be sent (missing details, CIF mismatch): E, a corrected CIF comes back as U.
     if (progress.claimed) {
-      await this.staging
+      const owned = await this.staging
         .fail(key, { error: code.slice(0, 60), stage: 'VALIDATION' })
         .catch(() => false);
+      if (!owned) {
+        // the row is no longer ours (recovered and claimed again): its new owner decides, the trigger is not touched
+        this.logger.warn({
+          event: 'flexcube.trigger.claimLost',
+          runId,
+          kycRefNo: work.kycRefNo,
+          seqNo: work.seqNo,
+        });
+        return { outcome: 'failed', technical: false };
+      }
     }
     await this.markError(work, progress.picked || work.picked);
     return { outcome: 'failed', technical: false };

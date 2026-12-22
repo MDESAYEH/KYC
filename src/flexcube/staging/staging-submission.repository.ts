@@ -59,6 +59,13 @@ export interface StagingKey {
 export class StagingSubmissionRepository {
   private readonly table: string;
   private readonly inProgress: string;
+  /**
+   * Claim ownership (final review fix): REQ_DATE of this process's claim, per `<kycRefNo>#<seqNo>`. Every later write
+   * of a claimed row also requires `REQ_DATE = <that value>`. A row this process lost (recovered as stale, then
+   * claimed again by another instance or pass, which sets a new REQ_DATE) is never written by the old owner. The
+   * MSGID (Finexta's contract) is not touched.
+   */
+  private readonly claims = new Map<string, string>();
 
   constructor(
     private readonly db: IFlexcubeSqlExecutor,
@@ -84,14 +91,48 @@ export class StagingSubmissionRepository {
     }
   }
 
-  /** N -> W. True only for the single caller that moved the row. */
+  /** N -> W. True only for the single caller that moved the row. Remembers the claim (see `claims`). */
   async claim(key: StagingKey): Promise<boolean> {
-    return this.move(key, StagingProcessStatus.NEW, this.inProgress, 'REQ_DATE = SYSDATE');
+    const moved = await this.move(
+      key,
+      StagingProcessStatus.NEW,
+      this.inProgress,
+      'REQ_DATE = SYSDATE',
+    );
+    if (moved) await this.rememberClaim(key);
+    return moved;
   }
 
   /** W -> N after a technical failure before the REIS call; the attempt is not counted. */
   async release(key: StagingKey): Promise<boolean> {
-    return this.move(key, this.inProgress, StagingProcessStatus.NEW, 'REQ_DATE = NULL');
+    return this.move(key, this.inProgress, StagingProcessStatus.NEW, 'REQ_DATE = NULL', true);
+  }
+
+  private keyText(key: StagingKey): string {
+    return `${key.kycRefNo}#${key.seqNo}`;
+  }
+
+  /** REQ_DATE of the claim just made (second precision, database clock). */
+  private async rememberClaim(key: StagingKey): Promise<void> {
+    const rows = await this.db.query(
+      `SELECT TO_CHAR(REQ_DATE, 'YYYY-MM-DD HH24:MI:SS') AS CLAIMED_AT FROM ${this.table} ` +
+        `WHERE KYC_REF_NO = :kycRefNo AND SEQ_NO = :seqNo AND PROCESS_STATUS = :claimedStatus`,
+      { ...key, claimedStatus: this.inProgress },
+    );
+    const at = rows[0]?.CLAIMED_AT;
+    if (typeof at === 'string' && at !== '') this.claims.set(this.keyText(key), at);
+    else this.claims.delete(this.keyText(key));
+  }
+
+  /** The ownership condition of a claimed row, or nothing when this process holds no claim of it. */
+  private owner(key: StagingKey): { sql: string; binds: Record<string, string> } {
+    const at = this.claims.get(this.keyText(key));
+    return at === undefined
+      ? { sql: '', binds: {} }
+      : {
+          sql: ` AND REQ_DATE = TO_DATE(:claimedAt, 'YYYY-MM-DD HH24:MI:SS')`,
+          binds: { claimedAt: at },
+        };
   }
 
   /**
@@ -113,6 +154,7 @@ export class StagingSubmissionRepository {
         ...RECHECK_MARKER_BINDS,
       },
     );
+    if (rowsAffected === 1) await this.rememberClaim(key);
     return rowsAffected === 1;
   }
 
@@ -172,7 +214,7 @@ export class StagingSubmissionRepository {
 
   /** W -> E: a recheck stopped before REIS; the row keeps its previous RESPONSE. */
   async unclaimFailed(key: StagingKey): Promise<boolean> {
-    return this.move(key, this.inProgress, StagingProcessStatus.ERROR, 'RES_DATE = SYSDATE');
+    return this.move(key, this.inProgress, StagingProcessStatus.ERROR, 'RES_DATE = SYSDATE', true);
   }
 
   /** W -> N for another attempt later: stores what is known, RETRY_COUNT + 1, RES_DATE = now. */
@@ -194,20 +236,28 @@ export class StagingSubmissionRepository {
     await this.finish(key, outcome.status, outcome, outcome.status === StagingProcessStatus.ERROR);
   }
 
-  /** N or W -> E: the KYC cannot be sent (RESPONSE = the reason code). */
+  /**
+   * N or W -> E: the KYC cannot be sent (RESPONSE = the reason code). A row this process claimed: only while it still
+   * holds the claim (W, same REQ_DATE).
+   */
   async fail(key: StagingKey, response: object): Promise<boolean> {
+    const own = this.owner(key);
     const { rowsAffected } = await this.db.execute(
       `UPDATE ${this.table} SET PROCESS_STATUS = :targetStatus, RESPONSE = :responseJson, ` +
         `RES_DATE = SYSDATE WHERE KYC_REF_NO = :kycRefNo AND SEQ_NO = :seqNo ` +
-        `AND PROCESS_STATUS IN (:sourceStatusNew, :sourceStatusWork)`,
+        (own.sql
+          ? `AND PROCESS_STATUS = :sourceStatusWork${own.sql}`
+          : `AND PROCESS_STATUS IN (:sourceStatusNew, :sourceStatusWork)`),
       {
         ...key,
         targetStatus: StagingProcessStatus.ERROR,
         responseJson: JSON.stringify(response),
-        sourceStatusNew: StagingProcessStatus.NEW,
+        ...(own.sql ? {} : { sourceStatusNew: StagingProcessStatus.NEW }),
         sourceStatusWork: this.inProgress,
+        ...own.binds,
       },
     );
+    this.claims.delete(this.keyText(key));
     return rowsAffected === 1;
   }
 
@@ -260,12 +310,20 @@ export class StagingSubmissionRepository {
     return Number(rows[0]?.N) > 0;
   }
 
-  private async move(key: StagingKey, from: string, to: string, extra: string): Promise<boolean> {
+  private async move(
+    key: StagingKey,
+    from: string,
+    to: string,
+    extra: string,
+    owned = false,
+  ): Promise<boolean> {
+    const own = owned ? this.owner(key) : { sql: '', binds: {} };
     const { rowsAffected } = await this.db.execute(
       `UPDATE ${this.table} SET PROCESS_STATUS = :targetStatus, ${extra} ` +
-        `WHERE KYC_REF_NO = :kycRefNo AND SEQ_NO = :seqNo AND PROCESS_STATUS = :sourceStatus`,
-      { ...key, targetStatus: to, sourceStatus: from },
+        `WHERE KYC_REF_NO = :kycRefNo AND SEQ_NO = :seqNo AND PROCESS_STATUS = :sourceStatus${own.sql}`,
+      { ...key, targetStatus: to, sourceStatus: from, ...own.binds },
     );
+    if (owned) this.claims.delete(this.keyText(key));
     return rowsAffected === 1;
   }
 
@@ -277,11 +335,13 @@ export class StagingSubmissionRepository {
     countAttempt: boolean,
   ): Promise<void> {
     const set = ['PROCESS_STATUS = :targetStatus'];
+    const own = this.owner(key);
     const binds: Record<string, string | number> = {
       ...key,
       targetStatus: target,
       sourceStatus: this.inProgress,
       retryIncrement: countAttempt ? 1 : 0,
+      ...own.binds,
     };
     if (data.request !== undefined) {
       set.push('REQUEST = :requestJson');
@@ -298,9 +358,10 @@ export class StagingSubmissionRepository {
     const { rowsAffected } = await this.db.execute(
       `UPDATE ${this.table} SET ${set.join(', ')}, ` +
         `RETRY_COUNT = NVL(RETRY_COUNT, 0) + :retryIncrement, RES_DATE = SYSDATE ` +
-        `WHERE KYC_REF_NO = :kycRefNo AND SEQ_NO = :seqNo AND PROCESS_STATUS = :sourceStatus`,
+        `WHERE KYC_REF_NO = :kycRefNo AND SEQ_NO = :seqNo AND PROCESS_STATUS = :sourceStatus${own.sql}`,
       binds,
     );
-    if (rowsAffected !== 1) throw new Error('Staging row is not in progress');
+    this.claims.delete(this.keyText(key));
+    if (rowsAffected !== 1) throw new Error('Staging row is not in progress (or no longer ours)');
   }
 }

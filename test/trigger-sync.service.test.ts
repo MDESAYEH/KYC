@@ -45,6 +45,7 @@ import {
   PASS,
 } from './support/fake-flexcube';
 import { InMemoryKycCaseRepository } from './support/in-memory-kyc-cases';
+import { KycDetailsNotFoundError } from '../src/flexcube/source/flexcube-kyc-source';
 import {
   FakeReis,
   RecordingSqlExecutor,
@@ -1164,6 +1165,60 @@ describe('TriggerSyncService: DUPLICATE answers of the workflow', () => {
     assert.equal(row?.status, 'E');
     assert.equal(row?.retryCount, 1);
     assert.equal(row?.response, '{"duplicate":"IN_PROGRESS"}');
+    assert.equal(s.db.trigger(CIF), 'E');
+  });
+});
+
+describe('TriggerSyncService: claim ownership (final review fix)', () => {
+  beforeEach(() => logs.clear());
+
+  /** Another worker takes the row over while this one waits for REIS: recovered as stale, claimed again. */
+  const takeOver = (s: Setup, seqNo: number) => {
+    const row = s.db.row(KYC_REF, seqNo);
+    assert.ok(row);
+    s.db.seconds += 600;
+    row.status = 'W';
+    row.claimedAt = s.db.now();
+  };
+
+  it('a worker that lost its claim during the send writes nothing: neither the row nor the trigger', async () => {
+    const s = setup();
+    newCif(s, CIF, KYC_REF, 1);
+    s.workflow.willReturn(failed(KycRequestStatus.FAILED_PERMANENT, 'REIS_ONBOARDING_HTTP_ERROR'));
+    const submit = s.workflow.submit.bind(s.workflow);
+    s.workflow.submit = async (request, options) => {
+      takeOver(s, 1);
+      return submit(request, options);
+    };
+    await s.service.runOnce();
+    const row = s.db.row(KYC_REF, 1);
+    assert.equal(row?.status, 'W', "the new owner's claim is untouched");
+    assert.equal(row?.response, null);
+    assert.equal(s.db.trigger(CIF), 'P', 'not turned into E by the old owner');
+  });
+
+  it('a lost claim on the data-error path (afterFailure): no E on the row, no E on the trigger', async () => {
+    const s = setup();
+    newCif(s, CIF, KYC_REF, 1);
+    let loads = 0;
+    s.db.fault('details.load', () => {
+      loads++;
+      takeOver(s, 1);
+      throw new KycDetailsNotFoundError('KYC');
+    });
+    await s.service.runOnce();
+    assert.ok(loads > 0);
+    assert.equal(s.db.row(KYC_REF, 1)?.status, 'W');
+    assert.equal(s.db.trigger(CIF), 'U');
+    assert.equal(logs.of('flexcube.trigger.claimLost').length, 1);
+  });
+
+  it('the same paths with the claim still held behave as before (E on the row and the trigger)', async () => {
+    const s = setup();
+    newCif(s, CIF, KYC_REF, 1);
+    s.workflow.willReturn(failed(KycRequestStatus.FAILED_PERMANENT, 'REIS_ONBOARDING_HTTP_ERROR'));
+    await s.service.runOnce();
+    assert.equal(s.db.row(KYC_REF, 1)?.status, 'E');
     assert.equal(s.db.trigger(CIF), 'E');
   });
 });
