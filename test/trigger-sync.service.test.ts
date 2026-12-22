@@ -678,6 +678,54 @@ describe('TriggerSyncService: rechecks (staging E, trigger E)', () => {
     });
   }
 
+  it('no starvation: rechecks that stay unchanged go to the back (RES_DATE), every one is checked in turn', async () => {
+    const s = setup({ batchSize: 2 });
+    const refs = ['KYC-R1', 'KYC-R2', 'KYC-R3', 'KYC-R4', 'KYC-R5'];
+    refs.forEach((ref, i) => {
+      const cif = `9990000${i}`;
+      s.db.addCif(cif, ref, { trigger: 'E' });
+      s.details.details.set(ref, detailsOf(ref));
+      // REIS refused exactly what the data still builds: unchanged, the row waits
+      s.db.addRow({
+        kycRefNo: ref,
+        seqNo: 1,
+        status: 'E',
+        retryCount: 1,
+        request: JSON.stringify({
+          systemId: cif,
+          profession: individualRequest().individual?.PROFESSION ?? null,
+        }),
+        response: JSON.stringify({ error: 'REIS_ONBOARDING_HTTP_ERROR' }),
+      });
+    });
+    const seen: string[] = [];
+    for (let pass = 0; pass < 3; pass++) {
+      const before = s.workflow.previewed.length;
+      await s.service.runOnce();
+      seen.push(...s.workflow.previewed.slice(before).map((r) => r.KYC_REF_NO as string));
+    }
+    assert.deepEqual(new Set(seen), new Set(refs), 'all five checked within three passes of two');
+    assert.deepEqual(
+      seen.slice(0, 4),
+      ['KYC-R1', 'KYC-R2', 'KYC-R3', 'KYC-R4'],
+      'oldest first, then the next',
+    );
+    assert.equal(s.workflow.submitted.length, 0, 'nothing sent: the data did not change');
+  });
+
+  it('rechecks never take the slots of new revisions: each selection has its own batch', async () => {
+    const s = setup({ batchSize: 1 });
+    failedEarlier(s, { response: { error: 'MISSING_REQUIRED_FIELD', stage: 'VALIDATION' } });
+    newCif(s, '99900099', 'KYC-NEW', 1);
+    s.workflow.willReturn(
+      failed(VALIDATION_FAILED, 'MISSING_REQUIRED_FIELD', 'VALIDATION'),
+      onboarded(ReisOnboardingStatus.CLEAN),
+    );
+    const r = await s.service.runOnce();
+    assert.equal(r.found, 2);
+    assert.ok(s.workflow.submitted.some((x) => x.request.KYC_REF_NO === 'KYC-NEW'));
+  });
+
   it('a recheck that keeps failing the same way is logged once, then at debug', async () => {
     const s = setup();
     failedEarlier(s, { response: { error: 'MISSING_REQUIRED_FIELD', stage: 'VALIDATION' } });
