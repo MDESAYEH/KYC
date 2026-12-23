@@ -6,6 +6,8 @@
  */
 export interface ReisCorporateItems {
   entity_type: 'PM';
+  /** V1.6 (document of 23/12/2026): always "customer" for the bank's own customer. */
+  customer_type: 'customer';
   business_name: string;
   account_manager_login: string;
   account_manager_email: string;

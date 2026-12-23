@@ -108,6 +108,7 @@ export class CanonicalToReisTransformer implements ICanonicalToReisTransformer {
 
     const items: ReisIndividualItems = {
       entity_type: REIS_FORM.INDIVIDUAL.entityType,
+      customer_type: 'customer',
       first_name: this.latinName(c.firstName, 'FIRST_NAME'),
       last_name: this.latinName(c.lastName, 'LAST_NAME'),
       cus_birth_date: c.birthDate,
@@ -160,6 +161,7 @@ export class CanonicalToReisTransformer implements ICanonicalToReisTransformer {
 
     const items: ReisCorporateItems = {
       entity_type: REIS_FORM.CORPORATE.entityType,
+      customer_type: 'customer',
       business_name: this.latinName(c.businessName, 'CRP_BUSINESS_NAME'),
       // Trimmed: FLEXCUBE stores user input as typed (e.g. "Test001 "); REIS matches the user exactly.
       account_manager_login: requireText(c.accountManagerLogin, 'ACCOUNT_MANAGER_LOGIN').trim(),
@@ -245,6 +247,7 @@ export class CanonicalToReisTransformer implements ICanonicalToReisTransformer {
     const validUntil = requireText(r.validUntil, 'relation.valid_until');
     const items: ReisIndividualRelationEntry['items'] = {
       entity_type: REIS_FORM.INDIVIDUAL_RELATION.entityType,
+      customer_type: 'beneficial',
       first_name: this.latinName(r.firstName, 'relation.first_name'),
       last_name: this.latinName(r.lastName, 'relation.last_name'),
       cus_birth_date: r.birthDate,
@@ -277,6 +280,7 @@ export class CanonicalToReisTransformer implements ICanonicalToReisTransformer {
     const relationshipId = this.relationshipId(r.relationshipId, CORPORATE_RELATION_IDS);
     const items: ReisCorporateRelationEntry['items'] = {
       entity_type: REIS_FORM.CORPORATE_RELATION.entityType,
+      customer_type: 'beneficial',
       business_name: this.latinName(r.businessName, 'relation.business_name'),
       nationality: await this.country('NATIONALITY', r.nationality),
     };

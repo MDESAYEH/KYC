@@ -6,6 +6,8 @@
  */
 export interface ReisIndividualItems {
   entity_type: 'PP';
+  /** V1.6 (document of 23/12/2026): always "customer" for the bank's own customer. */
+  customer_type: 'customer';
   first_name: string;
   last_name: string;
   /** YYYY-MM-DD */

@@ -36,6 +36,8 @@ export const CORPORATE_RELATION_IDS: ReadonlySet<ReisRelationshipId> = new Set([
 /** `items` of an individual relation (formId 3), V1.5. */
 export interface ReisIndividualRelationItems {
   entity_type: 'PP';
+  /** V1.6 (document of 23/12/2026): always "beneficial" for a related party. */
+  customer_type: 'beneficial';
   first_name: string;
   last_name: string;
   /** YYYY-MM-DD */
@@ -60,6 +62,8 @@ export interface ReisIndividualRelationItems {
 /** `items` of an organization relation (formId 4), V1.4. */
 export interface ReisCorporateRelationItems {
   entity_type: 'PM';
+  /** V1.6 (document of 23/12/2026): always "beneficial" for a related party. */
+  customer_type: 'beneficial';
   business_name: string;
   nationality: string;
   // optional

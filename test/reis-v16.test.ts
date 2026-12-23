@@ -145,6 +145,33 @@ describe('REIS V1.6: the calls', () => {
   });
 });
 
+describe('REIS V1.6: customer_type (document of 23/12/2026)', () => {
+  beforeEach(() => logs.clear());
+
+  it('"customer" for the customer call (individual and company), "beneficial" for every related party call', async () => {
+    const s = setup();
+    s.reis.answer(PENDING);
+    await s.workflow.submit(corporateRequest(), { seqNo: 1 });
+    const sent = s.reis.calls.map((c) => {
+      const p = c.payload as { formId: number; items: { customer_type?: string } };
+      return [c.kind, p.formId, p.items.customer_type];
+    });
+    assert.deepEqual(sent, [
+      ['R', 3, 'beneficial'],
+      ['R', 4, 'beneficial'],
+      ['C', 2, 'customer'],
+    ]);
+    const customer = s.reis.calls[2].payload as { relations: { items: object }[] };
+    assert.ok(customer.relations.every((r) => Object.keys(r.items).length === 0));
+
+    const i = setup();
+    i.reis.answer(PENDING);
+    await i.workflow.submit(individualRequest(), { seqNo: 1 });
+    const one = i.reis.calls[0].payload as { formId: number; items: { customer_type?: string } };
+    assert.deepEqual([one.formId, one.items.customer_type], [1, 'customer']);
+  });
+});
+
 describe('REIS V1.6: a resend carries the same identities (REIS updates, never duplicates)', () => {
   beforeEach(() => logs.clear());
 

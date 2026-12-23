@@ -74,6 +74,7 @@ export function expectedIndividualReisRequest(): Record<string, unknown> {
     formId: 1,
     items: {
       entity_type: 'PP',
+      customer_type: 'customer',
       first_name: FIRST_NAME,
       last_name: LAST_NAME,
       cus_birth_date: '1990-01-31',
@@ -159,6 +160,7 @@ export function expectedCorporateReisRequest(): Record<string, unknown> {
     formId: 2,
     items: {
       entity_type: 'PM',
+      customer_type: 'customer',
       business_name: BUSINESS_NAME,
       account_manager_login: 'rm.user',
       account_manager_email: RM_EMAIL,
@@ -180,6 +182,7 @@ export function expectedCorporateReisRequest(): Record<string, unknown> {
         formId: 3,
         items: {
           entity_type: 'PP',
+          customer_type: 'beneficial',
           first_name: 'Testceo',
           last_name: 'Testperson',
           cus_birth_date: '1980-05-05',
@@ -198,6 +201,7 @@ export function expectedCorporateReisRequest(): Record<string, unknown> {
         formId: 4,
         items: {
           entity_type: 'PM',
+          customer_type: 'beneficial',
           business_name: 'Testholding',
           nationality: 'TUN',
           trade_no: 'TR-0002',
