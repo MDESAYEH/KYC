@@ -157,8 +157,8 @@ describe('REIS V1.6: customer_type (document of 23/12/2026)', () => {
       return [c.kind, p.formId, p.items.customer_type];
     });
     assert.deepEqual(sent, [
-      ['R', 3, 'ceo'],
-      ['R', 4, 'owner'],
+      ['R', 3, 'CEO'],
+      ['R', 4, 'OWNER'],
       ['C', 2, 'customer'],
     ]);
     const customer = s.reis.calls[2].payload as { relations: { items: object }[] };
