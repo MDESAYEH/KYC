@@ -24,9 +24,12 @@ sent, the two shapes are never mixed.
 An individual is one call (formId 1, `relations: []`). Every call authenticates afresh (as before).
 
 `customer_type` inside `items` (V1.6 document of 23/12/2026, mandatory): `"customer"` in the customer call (formId 1
-and 2), `"beneficial"` in every related party call (formId 3 and 4); the references in the customer's `relations` keep
-`items: {}`. It is part of the stored plan, so the first revision built after the deployment differs from the one
-stored before it: an `R` is sent once even with unchanged data, and a refused request (`E`) is checked again once.
+and 2). In a related party call (formId 3 and 4) it is the relationship as FLEXCUBE names it (`OWNER`, `CEO`,
+`BENEFICIAR`...), which REIS shows as the Relationship type (Vneuron 23/12/2026; the document's `"beneficial"` was
+replaced). The references in the customer's `relations` keep `items: {}`. It is part of the stored plan, so the first
+revision built after the deployment differs from the one stored before it: an `R` is sent once even with unchanged
+data, and a refused request (`E`) is checked again once. One person twice in the same company (two key person rows
+with the same identifier) is refused before REIS, as before.
 
 The first failure stops the sequence: the company is never sent without all its related parties. Failures follow the
 customer call's rules, with their own stage and code (`REIS_RELATION_*`, `REIS_DISABLE_RELATION_*`): a 4xx is a data
