@@ -182,7 +182,7 @@ export function expectedCorporateReisRequest(): Record<string, unknown> {
         formId: 3,
         items: {
           entity_type: 'PP',
-          customer_type: 'CEO',
+          customer_type: 'ceo',
           first_name: 'Testceo',
           last_name: 'Testperson',
           cus_birth_date: '1980-05-05',
@@ -201,7 +201,7 @@ export function expectedCorporateReisRequest(): Record<string, unknown> {
         formId: 4,
         items: {
           entity_type: 'PM',
-          customer_type: 'OWNER',
+          customer_type: 'owner',
           business_name: 'Testholding',
           nationality: 'TUN',
           trade_no: 'TR-0002',

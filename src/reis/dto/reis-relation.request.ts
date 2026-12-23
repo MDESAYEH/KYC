@@ -13,11 +13,14 @@ export enum ReisRelationshipId {
   SHAREHOLDE = 8,
 }
 
-/** Name of a relationship id, as FLEXCUBE stores it (BENEFICIAR, SHAREHOLDE truncated) and REIS lists it. */
-export type ReisRelationshipName = keyof typeof ReisRelationshipId;
+/**
+ * customer_type of a related party: the relationship name as FLEXCUBE stores it (BENEFICIAR, SHAREHOLDE truncated),
+ * in lower case (REIS accepts lower case only, Vneuron 23/12/2026: "OWNER" was shown as "customer").
+ */
+export type ReisRelationshipName = Lowercase<keyof typeof ReisRelationshipId>;
 
 export const relationshipName = (id: ReisRelationshipId): ReisRelationshipName =>
-  ReisRelationshipId[id] as ReisRelationshipName;
+  (ReisRelationshipId[id] as string).toLowerCase() as ReisRelationshipName;
 
 /** formId 3 (Individual Relation) accepts every relationship id 1-8 (V1.4). */
 export const INDIVIDUAL_RELATION_IDS: ReadonlySet<ReisRelationshipId> = new Set([
@@ -43,7 +46,7 @@ export const CORPORATE_RELATION_IDS: ReadonlySet<ReisRelationshipId> = new Set([
 export interface ReisIndividualRelationItems {
   entity_type: 'PP';
   /**
-   * V1.6 (Vneuron 23/12/2026): the relationship as FLEXCUBE names it (OWNER, CEO...), shown by REIS as the
+   * V1.6 (Vneuron 23/12/2026): the relationship as FLEXCUBE names it, lower case (owner, ceo...), shown by REIS as the
    * Relationship type. A person with two relationships is sent once per relationship.
    */
   customer_type: ReisRelationshipName;
@@ -72,7 +75,7 @@ export interface ReisIndividualRelationItems {
 export interface ReisCorporateRelationItems {
   entity_type: 'PM';
   /**
-   * V1.6 (Vneuron 23/12/2026): the relationship as FLEXCUBE names it (OWNER, CEO...), shown by REIS as the
+   * V1.6 (Vneuron 23/12/2026): the relationship as FLEXCUBE names it, lower case (owner, ceo...), shown by REIS as the
    * Relationship type. A person with two relationships is sent once per relationship.
    */
   customer_type: ReisRelationshipName;

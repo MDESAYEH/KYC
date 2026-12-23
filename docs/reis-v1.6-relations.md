@@ -24,8 +24,8 @@ sent, the two shapes are never mixed.
 An individual is one call (formId 1, `relations: []`). Every call authenticates afresh (as before).
 
 `customer_type` inside `items` (V1.6 document of 23/12/2026, mandatory): `"customer"` in the customer call (formId 1
-and 2). In a related party call (formId 3 and 4) it is the relationship as FLEXCUBE names it (`OWNER`, `CEO`,
-`BENEFICIAR`...), which REIS shows as the Relationship type (Vneuron 23/12/2026; the document's `"beneficial"` was
+and 2). In a related party call (formId 3 and 4) it is the relationship as FLEXCUBE names it, in lower case (`owner`, `ceo`,
+`beneficiar`...; REIS accepts lower case only), which REIS shows as the Relationship type (Vneuron 23/12/2026; the document's `"beneficial"` was
 replaced). The references in the customer's `relations` keep `items: {}`. It is part of the stored plan, so the first
 revision built after the deployment differs from the one stored before it: an `R` is sent once even with unchanged
 data, and a refused request (`E`) is checked again once. One person twice in the same company (two key person rows
