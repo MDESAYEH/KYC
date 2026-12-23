@@ -10,7 +10,11 @@ sent, the two shapes are never mixed.
    revision REIS answered (staging REQUEST of the latest `S` row below this `SEQ_NO`) held and this one no longer
    holds: a related party removed, or one of its relationship types. One request for all of them. Sent **before** the
    new revision (Vneuron). `relationEndDate`: the date of the new revision, **provisional** until FLEXCUBE says where
-   it keeps the removal date. A previous REQUEST that cannot be read stops the revision
+   it keeps the removal date. Owner and party keep the `systemId` the previous revision sent; `systemName` is always
+   the current one (`FLEXCUBE`): REIS matches it case-sensitively, and Vneuron aligned the UAT customers created as
+   `Flexcube` to `FLEXCUBE` on 23/12/2026 (production stock imported as `FLEXCUBE`). A relationship REIS does not
+   know returns HTTP 400 (Vneuron 23/12/2026): the revision stops there (`E`, in the daily report) so a person checks
+   the owner left open; a relationship already ended returns 200, so sending every step again is safe. A previous REQUEST that cannot be read stops the revision
    (`PREVIOUS_REQUEST_UNREADABLE`, a person decides): removed owners are never guessed.
 2. **One call per related party** (`searchOnboardCustomer`, formId 3 individual / 4 organization, its own `systemId`).
    HTTP 200 means the relation was created or updated; the status it returns does not matter (Vneuron).
@@ -48,5 +52,10 @@ FLEXCUBE gave none (`relationEndDate`, `src/kyc/kyc.workflow.ts`); that case is 
 `reis.relations.endDateFallback` (count only) so the date can be checked in REIS.
 
 ## Open
+
+- Relationship start date: none is sent, so REIS sets the time of each update (Vneuron 23/12/2026: it depends on the
+  payload). The V1.6 field and its FLEXCUBE source are to be confirmed (Vneuron, Abhilash).
+- Ended relationships must stay listed with their end date (Vneuron 23/12/2026); on UAT the ended one of customer 396
+  was no longer listed after the next update: to check with Vneuron.
 
 - A related party that is already a customer in REIS (reference only, no step 2 call): not used, owners have no CIF.

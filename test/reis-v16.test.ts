@@ -264,8 +264,9 @@ describe('REIS V1.6: removed relationships', () => {
     );
   });
 
-  it('the disable call names owner and party exactly as the previous revision sent them (REIS is case-sensitive)', () => {
-    // a revision answered before 08/12/2026: systemName "Flexcube", old related id rule
+  it('the disable call keeps the previous systemIds and always sends the current systemName (REIS is case-sensitive, all stored as FLEXCUBE)', () => {
+    // a revision answered before 08/12/2026: systemName "Flexcube", old related id rule; Vneuron aligned these
+    // customers to "FLEXCUBE" on 23/12/2026
     const old = JSON.stringify({
       ...plan(),
       systemName: 'Flexcube',
@@ -279,21 +280,22 @@ describe('REIS V1.6: removed relationships', () => {
       {
         comment: 'Disable relation from FLEXCUBE system',
         ownerSystemId: CORPORATE_CIF,
-        ownerSystemName: 'Flexcube',
+        ownerSystemName: plan().systemName,
         relatedSystemId: 'KYC1-KYC1',
-        relatedSystemName: 'Flexcube',
+        relatedSystemName: plan().systemName,
         relationEndDate: '2026-05-31',
         relationShipIds: [7],
       },
     ]);
-    // a relation stored without systemName: the owner's
+    assert.equal(plan().systemName, 'FLEXCUBE');
+    // a relation stored without systemName: the current one too
     const noName = JSON.stringify({
       ...plan(),
       systemName: 'Flexcube',
       relations: [{ systemId: 'KYC1-KYC1', relationshipId: 7, formId: 4, items: {} }],
     });
     const n = removedRelations(noName, plan(), '2026-05-31');
-    assert.equal(n.kind === 'REMOVED' ? n.disable[0].relatedSystemName : '', 'Flexcube');
+    assert.equal(n.kind === 'REMOVED' ? n.disable[0].relatedSystemName : '', 'FLEXCUBE');
   });
 
   it('a relationship type removed from a party that stays: only that type is ended', () => {
