@@ -13,12 +13,6 @@ export enum ReisRelationshipId {
   SHAREHOLDE = 8,
 }
 
-/** Name of a relationship id, as FLEXCUBE stores it (BENEFICIAR, SHAREHOLDE truncated) and REIS lists it. */
-export type ReisRelationshipName = keyof typeof ReisRelationshipId;
-
-export const relationshipName = (id: ReisRelationshipId): ReisRelationshipName =>
-  ReisRelationshipId[id] as ReisRelationshipName;
-
 /** formId 3 (Individual Relation) accepts every relationship id 1-8 (V1.4). */
 export const INDIVIDUAL_RELATION_IDS: ReadonlySet<ReisRelationshipId> = new Set([
   ReisRelationshipId.AUTHORIZED,
@@ -42,11 +36,8 @@ export const CORPORATE_RELATION_IDS: ReadonlySet<ReisRelationshipId> = new Set([
 /** `items` of an individual relation (formId 3), V1.5. */
 export interface ReisIndividualRelationItems {
   entity_type: 'PP';
-  /**
-   * V1.6 (Vneuron 23/12/2026): the relationship as FLEXCUBE names it (OWNER, CEO...), shown by REIS as the
-   * Relationship type. A person with two relationships is sent once per relationship.
-   */
-  customer_type: ReisRelationshipName;
+  /** V1.6 (document of 23/12/2026): always "beneficial" for a related party. */
+  customer_type: 'beneficial';
   first_name: string;
   last_name: string;
   /** YYYY-MM-DD */
@@ -71,11 +62,8 @@ export interface ReisIndividualRelationItems {
 /** `items` of an organization relation (formId 4), V1.4. */
 export interface ReisCorporateRelationItems {
   entity_type: 'PM';
-  /**
-   * V1.6 (Vneuron 23/12/2026): the relationship as FLEXCUBE names it (OWNER, CEO...), shown by REIS as the
-   * Relationship type. A person with two relationships is sent once per relationship.
-   */
-  customer_type: ReisRelationshipName;
+  /** V1.6 (document of 23/12/2026): always "beneficial" for a related party. */
+  customer_type: 'beneficial';
   business_name: string;
   nationality: string;
   // optional

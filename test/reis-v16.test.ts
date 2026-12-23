@@ -148,7 +148,7 @@ describe('REIS V1.6: the calls', () => {
 describe('REIS V1.6: customer_type (document of 23/12/2026)', () => {
   beforeEach(() => logs.clear());
 
-  it('"customer" for the customer call (individual and company), the FLEXCUBE relationship name for each related party call', async () => {
+  it('"customer" for the customer call (individual and company), "beneficial" for every related party call', async () => {
     const s = setup();
     s.reis.answer(PENDING);
     await s.workflow.submit(corporateRequest(), { seqNo: 1 });
@@ -157,8 +157,8 @@ describe('REIS V1.6: customer_type (document of 23/12/2026)', () => {
       return [c.kind, p.formId, p.items.customer_type];
     });
     assert.deepEqual(sent, [
-      ['R', 3, 'CEO'],
-      ['R', 4, 'OWNER'],
+      ['R', 3, 'beneficial'],
+      ['R', 4, 'beneficial'],
       ['C', 2, 'customer'],
     ]);
     const customer = s.reis.calls[2].payload as { relations: { items: object }[] };

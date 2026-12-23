@@ -31,7 +31,6 @@ import {
   ReisIndividualRelationEntry,
   ReisRelationEntry,
   ReisRelationshipId,
-  relationshipName,
 } from './dto';
 import { COUNTRY_MAPPING_TYPES, CountryField } from './country-mapping';
 import { findInvalidReisDates } from './reis-date';
@@ -248,7 +247,7 @@ export class CanonicalToReisTransformer implements ICanonicalToReisTransformer {
     const validUntil = requireText(r.validUntil, 'relation.valid_until');
     const items: ReisIndividualRelationEntry['items'] = {
       entity_type: REIS_FORM.INDIVIDUAL_RELATION.entityType,
-      customer_type: relationshipName(relationshipId),
+      customer_type: 'beneficial',
       first_name: this.latinName(r.firstName, 'relation.first_name'),
       last_name: this.latinName(r.lastName, 'relation.last_name'),
       cus_birth_date: r.birthDate,
@@ -281,7 +280,7 @@ export class CanonicalToReisTransformer implements ICanonicalToReisTransformer {
     const relationshipId = this.relationshipId(r.relationshipId, CORPORATE_RELATION_IDS);
     const items: ReisCorporateRelationEntry['items'] = {
       entity_type: REIS_FORM.CORPORATE_RELATION.entityType,
-      customer_type: relationshipName(relationshipId),
+      customer_type: 'beneficial',
       business_name: this.latinName(r.businessName, 'relation.business_name'),
       nationality: await this.country('NATIONALITY', r.nationality),
     };
