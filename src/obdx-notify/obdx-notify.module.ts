@@ -11,6 +11,7 @@ import { NotifySource } from './notify.source';
 import { ObdxNotifyService } from './obdx-notify.service';
 import { MasafaSmsSender } from './masafa-sms.sender';
 import {
+  DEFAULT_NAD_SMS_TEXTS,
   DEFAULT_SMS_TEXTS,
   ISmsSender,
   LogOnlyComplianceMailer,
@@ -76,6 +77,7 @@ export function createObdxNotify(
   n: AppConfig['obdxNotify'],
   stagingTable: string,
   obdxMakerId: string,
+  nadEnabled = false,
 ): ObdxNotifyService | null {
   if (!n.enabled) return null;
   if (!executor) {
@@ -114,6 +116,12 @@ export function createObdxNotify(
         BLOCKED: n.texts.BLOCKED ?? DEFAULT_SMS_TEXTS.BLOCKED,
         ACCOUNT_OPENED: n.texts.ACCOUNT_OPENED ?? DEFAULT_SMS_TEXTS.ACCOUNT_OPENED,
       },
+      nadWaitMs: nadEnabled ? n.nadWaitMs : 0,
+      nadTexts: {
+        NAD_OK: n.nadTexts.NAD_OK ?? DEFAULT_NAD_SMS_TEXTS.NAD_OK,
+        NAD_PHONE: n.nadTexts.NAD_PHONE ?? DEFAULT_NAD_SMS_TEXTS.NAD_PHONE,
+        NAD_FAILED: n.nadTexts.NAD_FAILED ?? DEFAULT_NAD_SMS_TEXTS.NAD_FAILED,
+      },
     },
   );
 }
@@ -133,8 +141,16 @@ export function createObdxNotify(
         const n = config.getOrThrow<AppConfig['obdxNotify']>('obdxNotify');
         const obdx = config.getOrThrow<AppConfig['obdxAuth']>('obdxAuth');
         const flexcube = config.getOrThrow<AppConfig['flexcube']>('flexcube');
+        const nad = config.getOrThrow<AppConfig['nad']>('nad');
         return new FlexcubeSyncScheduler(
-          createObdxNotify(executor, notifications, n, flexcube.stagingTable, obdx.makerId),
+          createObdxNotify(
+            executor,
+            notifications,
+            n,
+            flexcube.stagingTable,
+            obdx.makerId,
+            nad.enabled && obdx.enabled,
+          ),
           n.intervalMs,
           'obdx.notify',
         );

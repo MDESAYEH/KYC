@@ -6,7 +6,14 @@ import {
   notificationKey,
   NotificationKind,
 } from '../persistence/obdx-notification';
-import { DEFAULT_SMS_TEXTS, IComplianceMailer, ISmsSender, SendError } from './senders';
+import {
+  DEFAULT_NAD_SMS_TEXTS,
+  DEFAULT_SMS_TEXTS,
+  IComplianceMailer,
+  ISmsSender,
+  SendError,
+} from './senders';
+import { AccountNadState } from '../persistence/obdx-notification';
 import { NotifySource } from './notify.source';
 
 export interface ObdxNotifyOptions {
@@ -18,7 +25,17 @@ export interface ObdxNotifyOptions {
   texts: typeof DEFAULT_SMS_TEXTS;
   /** A SENDING row untouched this long was interrupted (crash, lost markSent) and goes to UNKNOWN. */
   stuckAfterMs: number;
+  /**
+   * NAD on: "account opened" waits for NAD's answer, at most this long after the authorization, and its text says
+   * the outcome (nadTexts). 0 or absent (NAD off): sent at once with the plain ACCOUNT_OPENED text.
+   */
+  nadWaitMs?: number;
+  nadTexts?: typeof DEFAULT_NAD_SMS_TEXTS;
 }
+
+/** NAD statuses that will not change by themselves (the message can go). */
+const NAD_ENROLLED = new Set(['ENROLLED', 'ALREADY_ENROLLED']);
+const NAD_REFUSED = new Set(['REJECTED', 'NAD_CONFLICT', 'GAVE_UP']);
 
 export interface NotifyPassResult {
   sent: number;
@@ -36,7 +53,8 @@ type SmsKind = keyof typeof DEFAULT_SMS_TEXTS;
  * Messages of the OBDX flow (bank, 14/12/2026), OBDX customers only:
  *   PENDING  -> SMS "under review" + mail to compliance
  *   BLOCKED  -> SMS "missing documents, visit a branch" (also when compliance blocks after PENDING)
- *   account authorized (CLEAN) -> SMS "account opened", whatever NAD does
+ *   account authorized (CLEAN) -> SMS "account opened"; with NAD on, once NAD has answered (at most nadWaitMs
+ *     after the authorization), its text saying whether mobile payment is active or why not (Tarek, 24/12/2026)
  * Each message once: its row is written before it is sent (see obdx-notification.ts). A message surely not sent is
  * retried after retryDelayMs up to maxAttempts; one that may have been sent (UNKNOWN) or whose send was interrupted
  * is never resent automatically. The phone number and the texts are never logged nor stored.
@@ -91,11 +109,39 @@ export class ObdxNotifyService {
         this.options.batchSize,
       ),
     )) {
+      // NAD still working on it: the message waits (not claimed, listed again next pass)
+      if ((await this.accountOpenedText(a.accountKey)) === null) continue;
       if (await this.claim('ACCOUNT_OPENED', a.customerNo, a.accountKey)) {
         count(await this.deliver('ACCOUNT_OPENED', a.customerNo, a.accountKey, 0));
       }
     }
     return result;
+  }
+
+  /**
+   * Text of "account opened" for this account, or null while NAD may still answer. `final`: the message is being
+   * sent (a retry included), so it never waits: the plain text when NAD has not answered.
+   */
+  private async accountOpenedText(accountKey: string, final = false): Promise<string | null> {
+    const wait = this.options.nadWaitMs ?? 0;
+    const plain = this.options.texts.ACCOUNT_OPENED;
+    if (wait <= 0) return plain;
+    const nad: AccountNadState | null = await this.notifications.accountNadState(accountKey);
+    if (!nad) return plain;
+    const t = this.options.nadTexts ?? DEFAULT_NAD_SMS_TEXTS;
+    if (NAD_ENROLLED.has(nad.nadStatus)) return t.NAD_OK;
+    if (NAD_REFUSED.has(nad.nadStatus)) {
+      return nad.nadStatus === 'REJECTED' && (nad.nadError ?? '').includes('phoneNumber')
+        ? t.NAD_PHONE
+        : t.NAD_FAILED;
+    }
+    if (nad.nadStatus === 'PENDING' || nad.nadStatus === 'VERIFY_PENDING') {
+      const waited = this.now() - nad.authorizedAt.getTime();
+      if (!final && waited < wait) return null;
+      return plain;
+    }
+    // NOT_ELIGIBLE (not Libyan): no mobile payment to announce
+    return plain;
   }
 
   private async markStuck(): Promise<number> {
@@ -162,8 +208,12 @@ export class ObdxNotifyService {
         // a failure before the hand-over (phone read, no valid phone) surely sent nothing
         const phone = nadPhoneNumber(await this.source.phoneOf(customerNo));
         if (!phone) throw new SendError('NO_VALID_PHONE', 'NOT_SENT');
+        const text =
+          kind === 'ACCOUNT_OPENED'
+            ? ((await this.accountOpenedText(ref, true)) as string)
+            : this.options.texts[kind as SmsKind];
         handedOver = true;
-        await this.sms.send(phone, this.options.texts[kind as SmsKind], kind, key);
+        await this.sms.send(phone, text, kind, key);
       }
     } catch (error) {
       const code = error instanceof SendError ? error.code : oraCode(error);

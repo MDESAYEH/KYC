@@ -23,6 +23,7 @@ import {
 } from '../src/obdx-notify/notify.source';
 import Database from 'better-sqlite3';
 import {
+  DEFAULT_NAD_SMS_TEXTS,
   DEFAULT_SMS_TEXTS,
   IComplianceMailer,
   ISmsSender,
@@ -30,6 +31,7 @@ import {
   SendError,
 } from '../src/obdx-notify/senders';
 import { ENTITIES, MIGRATIONS } from '../src/persistence/database.config';
+import { NadOutcome } from '../src/persistence/obdx-account';
 import { INotificationRepository, NotificationKind } from '../src/persistence/obdx-notification';
 import { TypeOrmNotificationRepository } from '../src/persistence/typeorm-notification.repository';
 import { TypeOrmObdxAccountRepository } from '../src/persistence/typeorm-obdx-account.repository';
@@ -252,6 +254,81 @@ describe('ObdxNotifyService', () => {
       !logs.text().includes('0919990001') && !logs.text().includes('919990001'),
       'phone never logged',
     );
+  });
+
+  describe('account opened after NAD (Tarek, 24/12/2026)', () => {
+    const withNad = (waitMs = 30 * 60_000) =>
+      new ObdxNotifyService(
+        new NotifySource(db, T, 'FCATOP'),
+        notifications,
+        sms,
+        mailer,
+        {
+          since: SINCE,
+          batchSize: 50,
+          maxAttempts: 2,
+          retryDelayMs: 1000,
+          texts: DEFAULT_SMS_TEXTS,
+          stuckAfterMs: 60_000,
+          nadWaitMs: waitMs,
+          nadTexts: DEFAULT_NAD_SMS_TEXTS,
+        },
+        () => now,
+      );
+    const authorize = () =>
+      accounts.recordAuthorized(
+        { branch: '001', account: 'A1', customerNo: '99905904' },
+        new Date(now),
+      );
+    const nad = (status: NadOutcome['status'], error: string | null = null) =>
+      accounts.recordNad('001/A1', { status, attempts: 1, nextAt: null, error }, new Date(now));
+
+    it('waits while NAD has not answered, then one message saying mobile payment is active', async () => {
+      await authorize();
+      const s = withNad();
+      await s.runOnce();
+      assert.equal(sms.sent.length, 0, 'NAD still pending: nothing yet');
+      assert.equal(notifications.rows.has('ACCOUNT_OPENED:001/A1'), false, 'not claimed');
+      await nad('ENROLLED');
+      await s.runOnce();
+      await s.runOnce();
+      assert.deepEqual(
+        sms.sent.map((m) => [m.kind, m.text]),
+        [['ACCOUNT_OPENED', DEFAULT_NAD_SMS_TEXTS.NAD_OK]],
+      );
+    });
+
+    it('NAD refused the phone: the message says why; other refusals: visit a branch', async () => {
+      await authorize();
+      await nad('REJECTED', 'VAL-101:phoneNumber');
+      await withNad().runOnce();
+      assert.equal(sms.sent[0].text, DEFAULT_NAD_SMS_TEXTS.NAD_PHONE);
+
+      sms.sent = [];
+      notifications.rows.clear();
+      await nad('GAVE_UP', 'INVALID_DATA:account.iban');
+      await withNad().runOnce();
+      assert.equal(sms.sent[0].text, DEFAULT_NAD_SMS_TEXTS.NAD_FAILED);
+    });
+
+    it('no answer from NAD within the wait, or not Libyan: the plain account opened text', async () => {
+      await authorize();
+      now += 31 * 60_000;
+      await withNad().runOnce();
+      assert.equal(sms.sent[0].text, DEFAULT_SMS_TEXTS.ACCOUNT_OPENED);
+
+      sms.sent = [];
+      notifications.rows.clear();
+      await nad('NOT_ELIGIBLE', 'NOT_LIBYAN');
+      await withNad().runOnce();
+      assert.equal(sms.sent[0].text, DEFAULT_SMS_TEXTS.ACCOUNT_OPENED);
+    });
+
+    it('NAD off (wait 0): at once, plain text, as before', async () => {
+      await authorize();
+      await withNad(0).runOnce();
+      assert.equal(sms.sent[0].text, DEFAULT_SMS_TEXTS.ACCOUNT_OPENED);
+    });
   });
 
   it('an authorized account: SMS account opened, once (NAD plays no part)', async () => {
@@ -547,6 +624,12 @@ describe('obdx_notification repository (TypeORM on the migrations) behaves like 
         );
         todo = await repo.findAccountsToAnnounce(new Date('2026-12-14T00:00:00Z'), 10);
         assert.deepEqual(todo, []);
+        const state = await repo.accountNadState('001/A');
+        assert.deepEqual(
+          [state?.nadStatus, state?.nadError, state?.authorizedAt.toISOString()],
+          ['PENDING', null, '2026-12-14T10:00:00.000Z'],
+        );
+        assert.equal(await repo.accountNadState('001/NONE'), null);
       } finally {
         await close();
       }

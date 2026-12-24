@@ -177,6 +177,10 @@ export interface AppConfig {
     stuckAfterMs: number;
     /** OBDX_SMS_TEXT_UNDER_REVIEW / _BLOCKED / _ACCOUNT_OPENED (drafts by default). */
     texts: { UNDER_REVIEW?: string; BLOCKED?: string; ACCOUNT_OPENED?: string };
+    /** OBDX_SMS_TEXT_ACCOUNT_OPENED_NAD_OK / _NAD_PHONE / _NAD_FAILED (drafts by default). */
+    nadTexts: { NAD_OK?: string; NAD_PHONE?: string; NAD_FAILED?: string };
+    /** OBDX_NOTIFY_NAD_WAIT_MS: with NAD on, longest wait of "account opened" for NAD's answer (default 30 min). */
+    nadWaitMs: number;
   };
   /**
    * The adapter's own database (cases, webhook audit, OBDX accounts, messages). `oracle` in production
@@ -309,6 +313,12 @@ export function loadConfiguration(env: NodeJS.ProcessEnv = process.env): AppConf
         BLOCKED: str(env.OBDX_SMS_TEXT_BLOCKED),
         ACCOUNT_OPENED: str(env.OBDX_SMS_TEXT_ACCOUNT_OPENED),
       },
+      nadTexts: {
+        NAD_OK: str(env.OBDX_SMS_TEXT_ACCOUNT_OPENED_NAD_OK),
+        NAD_PHONE: str(env.OBDX_SMS_TEXT_ACCOUNT_OPENED_NAD_PHONE),
+        NAD_FAILED: str(env.OBDX_SMS_TEXT_ACCOUNT_OPENED_NAD_FAILED),
+      },
+      nadWaitMs: clamp(num(env.OBDX_NOTIFY_NAD_WAIT_MS) ?? 1_800_000, 0, 86_400_000),
     },
     database: {
       type: env.DB_TYPE ?? 'sqlite',

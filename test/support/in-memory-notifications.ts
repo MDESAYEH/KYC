@@ -123,4 +123,9 @@ export class InMemoryNotifications implements INotificationRepository {
       .slice(0, limit)
       .map((a) => ({ accountKey: a.accountKey, customerNo: a.customerNo }));
   }
+
+  async accountNadState(accountKey: string) {
+    const a = this.accounts().find((x) => x.accountKey === accountKey);
+    return a ? { nadStatus: a.nadStatus, nadError: a.nadError, authorizedAt: a.authorizedAt } : null;
+  }
 }

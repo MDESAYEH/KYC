@@ -94,3 +94,15 @@ export const DEFAULT_SMS_TEXTS: Record<'UNDER_REVIEW' | 'BLOCKED' | 'ACCOUNT_OPE
   BLOCKED: 'يوجد لديك نواقص في بيانات فتح الحساب، يرجى مراجعة الفرع.',
   ACCOUNT_OPENED: 'تم فتح حسابك لدى مصرف الاستثمار العربي الإسلامي بنجاح.',
 };
+
+/**
+ * "Account opened" once NAD has answered (Tarek, 24/12/2026: one message after the NAD registration, saying why
+ * when it failed). Drafts until the bank gives the final wording (OBDX_SMS_TEXT_ACCOUNT_OPENED_NAD_*). Without NAD
+ * (off, not Libyan, no answer within OBDX_NOTIFY_NAD_WAIT_MS) the plain ACCOUNT_OPENED text above is sent.
+ */
+export const DEFAULT_NAD_SMS_TEXTS: Record<'NAD_OK' | 'NAD_PHONE' | 'NAD_FAILED', string> = {
+  NAD_OK: 'تم فتح حسابك وتفعيل خدمة الدفع بالهاتف، حمّل تطبيق المصرف واستخدم الحوالات الآن.',
+  NAD_PHONE:
+    'تم فتح حسابك، ولم يتم تفعيل الدفع بالهاتف لأن رقم هاتفك مسجل باسم شخص آخر، يرجى مراجعة الفرع.',
+  NAD_FAILED: 'تم فتح حسابك، ولم يتم تفعيل خدمة الدفع بالهاتف، يرجى مراجعة الفرع.',
+};

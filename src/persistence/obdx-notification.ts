@@ -1,3 +1,5 @@
+import { NadStatus } from './obdx-account';
+
 /**
  * Messages sent to OBDX customers (SMS) and to compliance (mail), one row per message: the row is written BEFORE the
  * message is sent (SENDING), so a message is never sent twice, even after a crash. Identifiers only: no phone number,
@@ -84,6 +86,15 @@ export interface INotificationRepository {
     since: Date,
     limit: number,
   ): Promise<{ accountKey: string; customerNo: string }[]>;
+  /** The NAD state of an authorized account (obdx_account), or null when it is unknown. */
+  accountNadState(accountKey: string): Promise<AccountNadState | null>;
+}
+
+/** What the "account opened" message needs to know of NAD. */
+export interface AccountNadState {
+  nadStatus: NadStatus;
+  nadError: string | null;
+  authorizedAt: Date;
 }
 
 export const NOTIFICATION_REPOSITORY = Symbol('NOTIFICATION_REPOSITORY');

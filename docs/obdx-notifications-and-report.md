@@ -4,11 +4,11 @@
 
 Bank decision (Mohammed / Tarek, 14/12/2026), **OBDX customers only** (`STTM_CUSTOMER.MAKER_ID = OBDX_AUTH_MAKER_ID`):
 
-| Event                                              | Message                                                                           |
-| -------------------------------------------------- | --------------------------------------------------------------------------------- |
-| latest revision PENDING                            | SMS "under review" + mail to compliance (new customer waiting for their decision) |
-| latest revision BLOCKED (at once or after PENDING) | SMS "missing documents, visit a branch"                                           |
-| account authorized by the adapter (CLEAN)          | SMS "account opened", whatever NAD does                                           |
+| Event                                              | Message                                                                                                                                           |
+| -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| latest revision PENDING                            | SMS "under review" + mail to compliance (new customer waiting for their decision)                                                                 |
+| latest revision BLOCKED (at once or after PENDING) | SMS "missing documents, visit a branch"                                                                                                           |
+| account authorized by the adapter (CLEAN)          | SMS "account opened"; with NAD on, once NAD has answered (at most `OBDX_NOTIFY_NAD_WAIT_MS`, default 30 min), its text saying the outcome (below) |
 
 - Phone: the number the customer entered in OBDX, `STTM_KYC_RETAIL.MOBILE_TEL_NO` (9XXXXXXXX, sent as 09XXXXXXXX).
   None or two different numbers: the message fails (`NO_VALID_PHONE`) and is retried.
@@ -31,6 +31,17 @@ Bank decision (Mohammed / Tarek, 14/12/2026), **OBDX customers only** (`STTM_CUS
     gateway may refuse an address it does not know (403 `IP_NOT_ALLOWED`): the server's outbound IP is registered with
     Masafa.
   - The compliance mail stays on the log channel until a mail server is given.
+- "Account opened" with NAD on (Tarek, 24/12/2026), one message, text by NAD outcome (drafts in
+  `DEFAULT_NAD_SMS_TEXTS`, replaced by `OBDX_SMS_TEXT_ACCOUNT_OPENED_NAD_OK` / `_NAD_PHONE` / `_NAD_FAILED`):
+  - `ENROLLED`, `ALREADY_ENROLLED`: account opened and mobile payment active (`NAD_OK`);
+  - `REJECTED` on the phone number: not activated because the number belongs to another person, visit a branch
+    (`NAD_PHONE`);
+  - any other `REJECTED`, `NAD_CONFLICT`, `GAVE_UP`: not activated, visit a branch (`NAD_FAILED`);
+  - `NOT_ELIGIBLE` (not Libyan), or no answer within the wait: the plain `ACCOUNT_OPENED` text.
+
+  While NAD may still answer the message is not claimed, so it is never sent twice; a retry of a claimed message
+  never waits. NAD off: at once, plain text, as before.
+
 - Texts: drafts in `DEFAULT_SMS_TEXTS`, replaced by `OBDX_SMS_TEXT_*` when the final wording is given.
 - Logs: `obdx.notify.sent`, `obdx.notify.failed`, `obdx.notify.gaveUp`, `obdx.notify.unknown` (error),
   `obdx.notify.readFailed`, `obdx.notify.writeFailed`. Never the phone number nor the text.

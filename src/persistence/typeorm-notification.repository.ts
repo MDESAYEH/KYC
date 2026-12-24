@@ -3,9 +3,10 @@ import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { truncate } from '../common/truncate';
 import { ObdxAccountEntity } from './entities/obdx-account.entity';
-import { REVIEW_STATUSES } from './obdx-account';
+import { NadStatus, REVIEW_STATUSES } from './obdx-account';
 import { ObdxNotificationEntity } from './entities/obdx-notification.entity';
 import {
+  AccountNadState,
   STUCK_SENDING,
   INotificationRepository,
   NewNotification,
@@ -198,5 +199,12 @@ export class TypeOrmNotificationRepository implements INotificationRepository {
       .limit(limit)
       .getMany();
     return rows.map((r) => ({ accountKey: r.accountKey, customerNo: r.customerNo }));
+  }
+
+  async accountNadState(accountKey: string): Promise<AccountNadState | null> {
+    const a = await this.dataSource.getRepository(ObdxAccountEntity).findOneBy({ accountKey });
+    return a
+      ? { nadStatus: a.nadStatus as NadStatus, nadError: a.nadError, authorizedAt: a.authorizedAt }
+      : null;
   }
 }
