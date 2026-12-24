@@ -4,11 +4,11 @@
 
 Bank decision (Mohammed / Tarek, 14/12/2026), **OBDX customers only** (`STTM_CUSTOMER.MAKER_ID = OBDX_AUTH_MAKER_ID`):
 
-| Event | Message |
-|---|---|
-| latest revision PENDING | SMS "under review" + mail to compliance (new customer waiting for their decision) |
-| latest revision BLOCKED (at once or after PENDING) | SMS "missing documents, visit a branch" |
-| account authorized by the adapter (CLEAN) | SMS "account opened", whatever NAD does |
+| Event                                              | Message                                                                           |
+| -------------------------------------------------- | --------------------------------------------------------------------------------- |
+| latest revision PENDING                            | SMS "under review" + mail to compliance (new customer waiting for their decision) |
+| latest revision BLOCKED (at once or after PENDING) | SMS "missing documents, visit a branch"                                           |
+| account authorized by the adapter (CLEAN)          | SMS "account opened", whatever NAD does                                           |
 
 - Phone: the number the customer entered in OBDX, `STTM_KYC_RETAIL.MOBILE_TEL_NO` (9XXXXXXXX, sent as 09XXXXXXXX).
   None or two different numbers: the message fails (`NO_VALID_PHONE`) and is retried.
@@ -16,21 +16,33 @@ Bank decision (Mohammed / Tarek, 14/12/2026), **OBDX customers only** (`STTM_CUS
   A message is never sent twice, even after a crash. See "Outcome of a send" below.
 - `OBDX_NOTIFY_SINCE` (required): decisions and authorizations before it are never announced, so turning the feature
   on does not message every old test customer.
-- **Channel:** only `log` exists. Nothing leaves the adapter: `obdx.sms.logged` (kind, number of digits, text length)
-  and `obdx.complianceMail.logged` (customer, KYC, SEQ). The SMS gateway and the mail server are plugged in behind
-  `ISmsSender` / `IComplianceMailer` (`src/obdx-notify/senders.ts`) once the bank gives them.
+- **Channel** (`OBDX_NOTIFY_CHANNEL`):
+  - `log` (default): nothing leaves the adapter: `obdx.sms.logged` (kind, number of digits, text length) and
+    `obdx.complianceMail.logged` (customer, KYC, SEQ).
+  - `masafa` (24/12/2026, `src/obdx-notify/masafa-sms.sender.ts`, Masafa SMS API Technical Specification 2026):
+    `POST /api/Token` (`MASAFA_USERNAME`, `MASAFA_PASSWORD`, kept in memory, a new one once after a 401), then
+    `POST /api/sms/send` with the number as `2189XXXXXXXX`, the text, `clientRequestId` = `aiib-<notification key>`
+    (also the `Idempotency-Key` header; the gateway answers a repeat from its cache for 24 hours, 409
+    `DUPLICATE_REQUEST` counts as sent) and `MASAFA_SENDER_ID` when set. `MASAFA_BASE_URL` (default
+    `https://rasaelV2.almasafa.ly`), `MASAFA_TIMEOUT_MS` (default 15000). Logs `obdx.sms.accepted` with the
+    clientRequestId and the gateway's transactionID; never the number, the text, the token or the password.
+    Outcomes: 400, 401, 402, 403, 429, 502 and a connection never opened are `NOT_SENT` (retried with the same
+    clientRequestId); a timeout, a reset connection, another status or an unreadable answer is `UNKNOWN`. The
+    gateway may refuse an address it does not know (403 `IP_NOT_ALLOWED`): the server's outbound IP is registered with
+    Masafa.
+  - The compliance mail stays on the log channel until a mail server is given.
 - Texts: drafts in `DEFAULT_SMS_TEXTS`, replaced by `OBDX_SMS_TEXT_*` when the final wording is given.
 - Logs: `obdx.notify.sent`, `obdx.notify.failed`, `obdx.notify.gaveUp`, `obdx.notify.unknown` (error),
   `obdx.notify.readFailed`, `obdx.notify.writeFailed`. Never the phone number nor the text.
 
 ### Outcome of a send (21/12/2026)
 
-| What happened | Status | Automatic resend |
-|---|---|---|
-| Delivered | `SENT` | — |
-| Surely not delivered: no valid phone, the phone could not be read, the sender threw `SendError(code, 'NOT_SENT')` (refused before acceptance) | `FAILED`, then `GAVE_UP` after `OBDX_NOTIFY_MAX_ATTEMPTS` | yes, after `OBDX_NOTIFY_RETRY_DELAY_MS` |
-| Maybe delivered: timeout, connection lost, `SendError(code, 'UNKNOWN')`, or **any other error** from the sender | `UNKNOWN` (log `obdx.notify.unknown`, reason `SEND_OUTCOME_UNKNOWN`) | **never** |
-| Left `SENDING` longer than `OBDX_NOTIFY_STUCK_MS` (crash between claim and result, or the result could not be written) | `UNKNOWN`, `last_error = STUCK_SENDING` (reason `STUCK_SENDING`) | **never** |
+| What happened                                                                                                                                 | Status                                                               | Automatic resend                        |
+| --------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------- | --------------------------------------- |
+| Delivered                                                                                                                                     | `SENT`                                                               | —                                       |
+| Surely not delivered: no valid phone, the phone could not be read, the sender threw `SendError(code, 'NOT_SENT')` (refused before acceptance) | `FAILED`, then `GAVE_UP` after `OBDX_NOTIFY_MAX_ATTEMPTS`            | yes, after `OBDX_NOTIFY_RETRY_DELAY_MS` |
+| Maybe delivered: timeout, connection lost, `SendError(code, 'UNKNOWN')`, or **any other error** from the sender                               | `UNKNOWN` (log `obdx.notify.unknown`, reason `SEND_OUTCOME_UNKNOWN`) | **never**                               |
+| Left `SENDING` longer than `OBDX_NOTIFY_STUCK_MS` (crash between claim and result, or the result could not be written)                        | `UNKNOWN`, `last_error = STUCK_SENDING` (reason `STUCK_SENDING`)     | **never**                               |
 
 The gateway's sender decides `NOT_SENT` only when it is sure (for example an HTTP refusal that the gateway documents
 as "not accepted"). The stuck check runs at the start of each pass, before anything is claimed, and compares

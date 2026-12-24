@@ -22,7 +22,7 @@ export class SendError extends Error {
   }
 }
 
-/** Sends one SMS. The gateway is not known yet (14/12/2026): only the log channel exists. */
+/** Sends one SMS: the log channel, or the Masafa gateway (masafa-sms.sender.ts). */
 export interface ISmsSender {
   readonly channel: string;
   /**
@@ -30,8 +30,16 @@ export interface ISmsSender {
    * real gateway: OBDX_NOTIFY_STUCK_MS must stay well above it (see notifyTimingProblems). None for the log channel.
    */
   readonly timeoutMs?: number;
-  /** Throws SendError(code, 'NOT_SENT') only when the message surely did not leave; anything else is UNKNOWN. */
-  send(phoneNumber: string, text: string, kind: NotificationKind): Promise<void>;
+  /**
+   * Throws SendError(code, 'NOT_SENT') only when the message surely did not leave; anything else is UNKNOWN.
+   * requestKey: the notification key, the same for every attempt of one message (the gateway's idempotency key).
+   */
+  send(
+    phoneNumber: string,
+    text: string,
+    kind: NotificationKind,
+    requestKey: string,
+  ): Promise<void>;
 }
 
 /** Tells compliance that a new OBDX customer waits for their decision. */
@@ -52,7 +60,12 @@ export class LogOnlySmsSender implements ISmsSender {
   readonly channel = 'log';
   private readonly logger = new Logger('ObdxSms');
 
-  async send(phoneNumber: string, text: string, kind: NotificationKind): Promise<void> {
+  async send(
+    phoneNumber: string,
+    text: string,
+    kind: NotificationKind,
+    _requestKey?: string,
+  ): Promise<void> {
     this.logger.log({
       event: 'obdx.sms.logged',
       kind,

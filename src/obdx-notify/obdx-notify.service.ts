@@ -163,7 +163,7 @@ export class ObdxNotifyService {
         const phone = nadPhoneNumber(await this.source.phoneOf(customerNo));
         if (!phone) throw new SendError('NO_VALID_PHONE', 'NOT_SENT');
         handedOver = true;
-        await this.sms.send(phone, this.options.texts[kind as SmsKind], kind);
+        await this.sms.send(phone, this.options.texts[kind as SmsKind], kind, key);
       }
     } catch (error) {
       const code = error instanceof SendError ? error.code : oraCode(error);

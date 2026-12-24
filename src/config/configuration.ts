@@ -154,8 +154,21 @@ export interface AppConfig {
     enabled: boolean;
     /** Decisions / authorizations before this are never announced (OBDX_NOTIFY_SINCE, ISO, database clock). */
     since: string | undefined;
-    /** OBDX_NOTIFY_CHANNEL: log (only value for now). */
+    /** OBDX_NOTIFY_CHANNEL: log (default, nothing leaves the adapter) or masafa (the Masafa SMS gateway). */
     channel: string;
+    /** Masafa SMS gateway, used when OBDX_NOTIFY_CHANNEL=masafa. */
+    masafa: {
+      /** MASAFA_BASE_URL, default https://rasaelV2.almasafa.ly */
+      baseUrl: string;
+      /** MASAFA_USERNAME */
+      username: string | undefined;
+      /** MASAFA_PASSWORD. Secret. */
+      password: string | undefined;
+      /** MASAFA_SENDER_ID (optional): the registered sender name or number. */
+      senderId: string | undefined;
+      /** MASAFA_TIMEOUT_MS, default 15000. */
+      timeoutMs: number;
+    };
     intervalMs: number;
     batchSize: number;
     maxAttempts: number;
@@ -279,6 +292,13 @@ export function loadConfiguration(env: NodeJS.ProcessEnv = process.env): AppConf
       enabled: env.OBDX_NOTIFY_ENABLED === 'true',
       since: str(env.OBDX_NOTIFY_SINCE),
       channel: str(env.OBDX_NOTIFY_CHANNEL) ?? 'log',
+      masafa: {
+        baseUrl: str(env.MASAFA_BASE_URL) ?? 'https://rasaelV2.almasafa.ly',
+        username: str(env.MASAFA_USERNAME),
+        password: str(env.MASAFA_PASSWORD),
+        senderId: str(env.MASAFA_SENDER_ID),
+        timeoutMs: clamp(num(env.MASAFA_TIMEOUT_MS) ?? 15_000, 1_000, 120_000),
+      },
       intervalMs: atLeast(num(env.OBDX_NOTIFY_INTERVAL_MS) ?? 10_000, 1_000),
       batchSize: clamp(num(env.OBDX_NOTIFY_BATCH_SIZE) ?? 50, 1, 500),
       maxAttempts: atLeast(num(env.OBDX_NOTIFY_MAX_ATTEMPTS) ?? 3, 1),

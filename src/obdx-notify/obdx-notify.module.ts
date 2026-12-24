@@ -9,7 +9,13 @@ import { INotificationRepository, NOTIFICATION_REPOSITORY } from '../persistence
 import { PersistenceModule } from '../persistence/persistence.module';
 import { NotifySource } from './notify.source';
 import { ObdxNotifyService } from './obdx-notify.service';
-import { DEFAULT_SMS_TEXTS, LogOnlyComplianceMailer, LogOnlySmsSender } from './senders';
+import { MasafaSmsSender } from './masafa-sms.sender';
+import {
+  DEFAULT_SMS_TEXTS,
+  ISmsSender,
+  LogOnlyComplianceMailer,
+  LogOnlySmsSender,
+} from './senders';
 
 export class ObdxNotifyConfigError extends Error {
   constructor(message: string) {
@@ -26,8 +32,16 @@ export function obdxNotifyConfigProblems(n: AppConfig['obdxNotify']): string[] {
       'OBDX_NOTIFY_SINCE (ISO date / timestamp) is required: earlier decisions are never announced',
     );
   }
-  if (n.channel !== 'log') {
-    problems.push('OBDX_NOTIFY_CHANNEL must be log (the SMS gateway is not configured yet)');
+  if (n.channel !== 'log' && n.channel !== 'masafa') {
+    problems.push('OBDX_NOTIFY_CHANNEL must be log or masafa');
+  }
+  if (n.channel === 'masafa') {
+    if (!n.masafa.username)
+      problems.push('MASAFA_USERNAME is required for OBDX_NOTIFY_CHANNEL=masafa');
+    if (!n.masafa.password)
+      problems.push('MASAFA_PASSWORD is required for OBDX_NOTIFY_CHANNEL=masafa');
+    if (!/^https:\/\//i.test(n.masafa.baseUrl))
+      problems.push('MASAFA_BASE_URL must be an https URL');
   }
   return problems;
 }
@@ -71,7 +85,16 @@ export function createObdxNotify(
   }
   const problems = obdxNotifyConfigProblems(n);
   if (problems.length > 0) throw new ObdxNotifyConfigError(problems.join('; '));
-  const sms = new LogOnlySmsSender();
+  const sms: ISmsSender =
+    n.channel === 'masafa'
+      ? new MasafaSmsSender({
+          baseUrl: n.masafa.baseUrl,
+          username: n.masafa.username as string,
+          password: n.masafa.password as string,
+          senderId: n.masafa.senderId,
+          timeoutMs: n.masafa.timeoutMs,
+        })
+      : new LogOnlySmsSender();
   const mailer = new LogOnlyComplianceMailer();
   const timing = notifyTimingProblems(n.stuckAfterMs, [sms, mailer]);
   if (timing.length > 0) throw new ObdxNotifyConfigError(timing.join('; '));
