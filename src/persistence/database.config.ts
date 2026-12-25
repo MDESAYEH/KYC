@@ -86,6 +86,10 @@ function oracleOptions(database: AppConfig['database']): DataSourceOptions {
   if (missing.length) {
     throw new UnsupportedDatabaseError(`DB_TYPE=oracle needs ${missing.join(', ')}.`);
   }
+  const schema = database.oracleSchema;
+  if (schema !== undefined && !ORACLE_IDENTIFIER.test(schema)) {
+    throw new UnsupportedDatabaseError('DB_ORACLE_SCHEMA must be a plain Oracle identifier.');
+  }
   setColumnDialect('oracle');
   const poolMax = Math.max(2, Math.min(database.oraclePoolMax ?? DEFAULT_ORACLE_POOL_MAX, 20));
   return {
@@ -99,6 +103,34 @@ function oracleOptions(database: AppConfig['database']): DataSourceOptions {
     namingStrategy: new OracleNamingStrategy(),
     synchronize: false,
     migrationsRun: false,
-    extra: { poolMin: 1, poolMax, poolIncrement: 1 },
+    extra: {
+      poolMin: 1,
+      poolMax,
+      poolIncrement: 1,
+      ...(schema ? { sessionCallback: currentSchemaCallback(schema.toUpperCase()) } : {}),
+    },
+  };
+}
+
+/** An unquoted Oracle identifier (no quotes, no spaces): safe to put in ALTER SESSION. */
+const ORACLE_IDENTIFIER = /^[A-Za-z][A-Za-z0-9_$#]{0,127}$/;
+
+/**
+ * node-oracledb pool sessionCallback: every new pooled session resolves the adapter's unqualified table names
+ * (entities and raw SQL alike) in `schema`. Runs once per new session, not per checkout.
+ */
+export function currentSchemaCallback(
+  schema: string,
+): (
+  connection: { execute(sql: string): Promise<unknown> },
+  requestedTag: string,
+  callback: (error?: Error) => void,
+) => void {
+  if (!ORACLE_IDENTIFIER.test(schema)) throw new UnsupportedDatabaseError('invalid schema');
+  return (connection, _requestedTag, callback) => {
+    connection.execute(`ALTER SESSION SET CURRENT_SCHEMA = ${schema}`).then(
+      () => callback(),
+      (error: Error) => callback(error),
+    );
   };
 }

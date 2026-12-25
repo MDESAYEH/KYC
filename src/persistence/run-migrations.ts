@@ -12,6 +12,13 @@ import { buildDataSourceOptions } from './database.config';
  */
 async function main(): Promise<void> {
   const config = loadConfiguration();
+  if (config.database.type === 'oracle' && config.database.oracleSchema) {
+    // TypeORM looks for its migrations table among DB_ORACLE_USER's own tables (USER_TABLES): it would try to create
+    // it. The owner of DB_ORACLE_SCHEMA runs the DBA script (deploy/oracle/kyc-adapter-schema.sql) instead.
+    throw new Error(
+      'DB_ORACLE_SCHEMA is set: migrations are run by the schema owner (deploy/oracle/kyc-adapter-schema.sql), not by the adapter',
+    );
+  }
   const options = buildDataSourceOptions(config.database, config.nodeEnv);
   const file = config.database.sqlitePath;
   if (file && file !== ':memory:') mkdirSync(dirname(file), { recursive: true });

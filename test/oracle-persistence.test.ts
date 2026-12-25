@@ -39,6 +39,34 @@ describe('buildDataSourceOptions: production database', () => {
     assert.deepEqual(o.extra, { poolMin: 1, poolMax: 5, poolIncrement: 1 });
   });
 
+  it('DB_ORACLE_SCHEMA: each new session runs ALTER SESSION SET CURRENT_SCHEMA; only a plain identifier', async () => {
+    const o = buildDataSourceOptions(
+      oracle({ oracleSchema: 'kyc_owner' }),
+      'production',
+    ) as unknown as {
+      extra: { sessionCallback: (c: unknown, t: string, cb: (e?: Error) => void) => void };
+    };
+    const sql: string[] = [];
+    const conn = { execute: async (s: string) => void sql.push(s) };
+    await new Promise<void>((resolve, reject) =>
+      o.extra.sessionCallback(conn, '', (e) => (e ? reject(e) : resolve())),
+    );
+    assert.deepEqual(sql, ['ALTER SESSION SET CURRENT_SCHEMA = KYC_OWNER']);
+    const failing = { execute: async () => Promise.reject(new Error('ORA-01435')) };
+    const err = await new Promise<Error | undefined>((resolve) =>
+      o.extra.sessionCallback(failing, '', resolve),
+    );
+    assert.match(String(err), /ORA-01435/);
+    for (const bad of ['KYC OWNER', 'x;DROP TABLE y', '"KYC"', '1KYC']) {
+      assert.throws(
+        () => buildDataSourceOptions(oracle({ oracleSchema: bad }), 'production'),
+        UnsupportedDatabaseError,
+      );
+    }
+    const plain = buildDataSourceOptions(oracle(), 'production') as unknown as { extra: object };
+    assert.equal('sessionCallback' in plain.extra, false, 'unset: nothing changes');
+  });
+
   it('DB_TYPE=oracle without user, password or connect string is refused, naming what is missing', () => {
     assert.throws(
       () =>

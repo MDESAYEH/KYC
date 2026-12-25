@@ -3,12 +3,12 @@
 **Oracle, in its own schema** (e.g. `KYC_ADAPTER`) on the bank's Oracle. Not SQLite (one file on the application
 server, refused with `NODE_ENV=production`), not a new engine such as Postgres.
 
-| | Oracle (chosen) | Postgres | SQLite (UAT1 today) |
-|---|---|---|---|
-| Already run, backed up, watched by the bank | yes (FLEXCUBE) | no: new server, new skills | no: a file on the app server |
-| Driver in the adapter | yes (`oracledb`, Thin mode, no client install) | to add | yes |
-| High availability, point-in-time recovery | the bank's existing setup | to build | none |
-| Allowed by the adapter in production | yes | no | no |
+|                                             | Oracle (chosen)                                | Postgres                   | SQLite (UAT1 today)          |
+| ------------------------------------------- | ---------------------------------------------- | -------------------------- | ---------------------------- |
+| Already run, backed up, watched by the bank | yes (FLEXCUBE)                                 | no: new server, new skills | no: a file on the app server |
+| Driver in the adapter                       | yes (`oracledb`, Thin mode, no client install) | to add                     | yes                          |
+| High availability, point-in-time recovery   | the bank's existing setup                      | to build                   | none                         |
+| Allowed by the adapter in production        | yes                                            | no                         | no                           |
 
 The schema is separate from FLEXCUBE's: the adapter's tables are its own history (cases, callback audit, OBDX
 accounts, messages), and the FLEXCUBE integration user (`REIS_KYC`) keeps only the FLEXCUBE grants of
@@ -31,6 +31,23 @@ accounts, messages), and the FLEXCUBE integration user (`REIS_KYC`) keeps only t
 
 Unchanged and still needed on the FLEXCUBE side: the integration user's grants (section 2.5 of
 production-readiness.md), including `SELECT` on `STTM_CUST_ACCOUNT` and `STTB_RECORD_LOG`.
+
+## Tables owned by another schema (DB_ORACLE_SCHEMA)
+
+When the DBA creates the tables under one user (e.g. `KYC_OWNER`, by running `deploy/oracle/kyc-adapter-schema.sql`
+as that user) and the adapter connects as another (e.g. `REIS_KYC` or `KYC_APP`):
+
+- grants to the connecting user: `SELECT`, `INSERT`, `UPDATE` on the 6 tables (`KYC_CASE`, `REFERENCE_MAPPING`,
+  `WEBHOOK_EVENT`, `OBDX_ACCOUNT`, `OBDX_NOTIFICATION`, `KYC_MIGRATIONS`); no `DELETE`, no `CREATE`;
+- `.env`: `DB_ORACLE_USER=<connecting user>` and `DB_ORACLE_SCHEMA=<owner>`. Each new pooled session runs
+  `ALTER SESSION SET CURRENT_SCHEMA = <owner>`, so every table name (entities and raw SQL) resolves in the owner's
+  schema;
+- `npm run migration:run` is refused with `DB_ORACLE_SCHEMA` set (TypeORM looks for its migrations table among the
+  connecting user's own tables): later schema changes are run by the owner, from the DBA script.
+
+Checked on Oracle Free 23 (25/12/2026): tables created by the script as `KYC_OWNER`, `KYC_APP` with
+`CREATE SESSION` and the grants only; without `DB_ORACLE_SCHEMA` the adapter gets ORA-00942, with it the
+repositories work (insert, the raw-SQL announce query, read).
 
 ## Steps on the server (once the DBA has answered)
 

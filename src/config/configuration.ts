@@ -198,6 +198,12 @@ export interface AppConfig {
     oracleConnectString: string | undefined;
     /** DB_ORACLE_POOL_MAX: connections kept by the adapter (default 5). */
     oraclePoolMax: number | undefined;
+    /**
+     * DB_ORACLE_SCHEMA (optional): the schema that owns the adapter's tables when it is not DB_ORACLE_USER (e.g. the
+     * DBA created them under another user and granted SELECT / INSERT / UPDATE). Each connection then runs
+     * ALTER SESSION SET CURRENT_SCHEMA. Unset: the tables are DB_ORACLE_USER's own (default).
+     */
+    oracleSchema?: string;
   };
 }
 
@@ -330,6 +336,7 @@ export function loadConfiguration(env: NodeJS.ProcessEnv = process.env): AppConf
       oraclePassword: str(env.DB_ORACLE_PASSWORD),
       oracleConnectString: str(env.DB_ORACLE_CONNECT_STRING),
       oraclePoolMax: num(env.DB_ORACLE_POOL_MAX),
+      oracleSchema: str(env.DB_ORACLE_SCHEMA),
     },
   };
 }
