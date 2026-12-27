@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   CanonicalCorporateCustomer,
   CanonicalCorporateRelation,
@@ -25,7 +25,10 @@ import { FLEXCUBE_RESIDENT_PARSER, IFlexcubeResidentParser } from './flexcube-re
 import { IFlexcubeToCanonicalMapper } from './flexcube.interfaces';
 import {
   relatedPartySystemId,
+  KEYPERSON_IDENTITY,
   KEYPERSON_TYPES,
+  keypersonTypeOfKyc,
+  KeypersonIdentity,
   RELATIONSHIP_CODE_TO_REIS_ID,
 } from './related-party';
 
@@ -44,7 +47,12 @@ export class FlexcubeToCanonicalMapper implements IFlexcubeToCanonicalMapper {
   constructor(
     @Inject(FLEXCUBE_DATE_NORMALIZER) private readonly dates: IFlexcubeDateNormalizer,
     @Inject(FLEXCUBE_RESIDENT_PARSER) private readonly resident: IFlexcubeResidentParser,
-  ) {}
+    @Optional()
+    @Inject(KEYPERSON_IDENTITY)
+    private readonly identity: KeypersonIdentity = 'DOCUMENT',
+  ) {
+    this.identity = identity ?? 'DOCUMENT';
+  }
 
   map(request: FlexcubeCustomerRequest): CanonicalKycCustomer {
     const base = {
@@ -140,8 +148,12 @@ export class FlexcubeToCanonicalMapper implements IFlexcubeToCanonicalMapper {
     if (!Array.isArray(parties))
       throw new InvalidFieldValueError('RELATED_PARTIES', 'expected a list');
     const seen = new Set<string>();
-    return parties.map((p, n) => {
+    return parties.map((original, n) => {
       const at = (field: string) => `RELATED_PARTIES[${n}].${field}`;
+      if (this.identity !== 'DOCUMENT') {
+        return this.cifRelatedPerson(companyKycRefNo, companyCif, original, n, seen);
+      }
+      const p = original;
       // The party type lives in the CUSTOM row (UAT1 17/11/2026): without it nothing can be decided.
       if (p.HAS_CUSTOM_ROW === false) {
         throw new MissingRequiredFieldError(at('STTM_KYC_CORP_KEYPERSONS_CUSTOM'));
@@ -162,47 +174,130 @@ export class FlexcubeToCanonicalMapper implements IFlexcubeToCanonicalMapper {
         throw new InvalidFieldValueError(at(id.field), 'duplicate within the same company');
       }
       seen.add(systemId);
-      const common = {
+      return this.partyWithData(p, n, {
         parentKycRefNo: companyKycRefNo,
         systemId,
         relationshipId: this.relationshipId(p, n),
-      };
-      if (p.KYC_KEYPERSON_TYPE === 'C') {
-        const out: CanonicalCorporateRelation = {
-          ...common,
-          relatedPartyType: CustomerType.CORPORATE,
-          businessName: requireText(p.NAME, at('NAME')),
-          nationality: requireText(p.ADDRESS_COUNTRY, at('ADDRESS_COUNTRY')),
-        };
-        this.assign(out, 'tradeNo', this.optional(p.TIN));
-        return out;
-      }
-      const out: CanonicalIndividualRelation = {
-        ...common,
-        relatedPartyType: CustomerType.INDIVIDUAL,
-        firstName: requireText(p.FIRST_NAME, at('FIRST_NAME')),
-        lastName: requireText(p.LAST_NAME, at('LAST_NAME')),
-        birthDate: this.date(
-          requireText(p.DATE_OF_BIRTH, at('DATE_OF_BIRTH')),
-          at('DATE_OF_BIRTH'),
-        ),
-        nationality: requireText(p.NATIONALITY, at('NATIONALITY')),
-        citizenship: requireText(p.ADDRESS_COUNTRY, at('ADDRESS_COUNTRY')),
-        nid: requireText(p.PASSPORT_NUMBER, at('PASSPORT_NUMBER')),
-        issueDate: this.date(
-          requireText(p.PASSPORT_ISSUE_DATE, at('PASSPORT_ISSUE_DATE')),
-          at('PASSPORT_ISSUE_DATE'),
-        ),
-        validUntil: this.date(
-          requireText(p.PASSPORT_EXPIRY_DATE, at('PASSPORT_EXPIRY_DATE')),
-          at('PASSPORT_EXPIRY_DATE'),
-        ),
-      };
-      this.assign(out, 'birthPlace', this.optional(p.PLACE_OF_BIRTH));
-      this.assign(out, 'issuePlace', this.optional(p.PLACE_OF_ISSUE));
-      this.assign(out, 'nationalId', this.optional(p.NATIONAL_ID));
-      return out;
+      });
     });
+  }
+
+  /**
+   * FLEXCUBE_KEYPERSON_IDENTITY = CIF_PARTY / CIF_REFERENCE: KYC_ID (typed by the user) must be the KYC_REF_NO of an
+   * authorized, open KYC of the right type with exactly one CIF; that CIF is the systemId. Errors name the field.
+   */
+  private cifRelatedPerson(
+    companyKycRefNo: string,
+    companyCif: string | null,
+    p: FlexcubeRelatedPartyDto,
+    n: number,
+    seen: Set<string>,
+  ): CanonicalRelatedPerson {
+    const at = (field: string) => `RELATED_PARTIES[${n}].${field}`;
+    const cif = requireText(companyCif ?? undefined, 'CUSTOMER_NO');
+    const kycRefNo = requireText(p.KYC_ID, at('KYC_ID')).trim();
+    if (p.PERSON_KYC_TYPE === undefined) {
+      throw new InvalidFieldValueError(at('KYC_ID'), 'no KYC with this reference');
+    }
+    if (p.PERSON_KYC_AUTH_STAT !== 'A' || (p.PERSON_KYC_RECORD_STAT ?? 'O') !== 'O') {
+      throw new InvalidFieldValueError(
+        at('KYC_ID'),
+        'the referenced KYC is not authorized and open',
+      );
+    }
+    const type = keypersonTypeOfKyc(p.PERSON_KYC_TYPE);
+    if (type === undefined) {
+      throw new InvalidFieldValueError(
+        at('KYC_ID'),
+        'the referenced KYC is neither retail nor corporate',
+      );
+    }
+    if (
+      p.HAS_CUSTOM_ROW &&
+      KEYPERSON_TYPES.includes(p.KYC_KEYPERSON_TYPE) &&
+      p.KYC_KEYPERSON_TYPE !== type
+    ) {
+      throw new InvalidFieldValueError(
+        at('KYC_KEYPERSON_TYPE'),
+        'differs from the type of the referenced KYC',
+      );
+    }
+    if (p.PERSON_CIF_COUNT !== 1 || p.PERSON_CIF === undefined) {
+      throw new InvalidFieldValueError(
+        at('KYC_ID'),
+        p.PERSON_CIF_COUNT
+          ? 'the referenced KYC has more than one CIF'
+          : 'the referenced KYC has no CIF',
+      );
+    }
+    const systemId = p.PERSON_CIF.trim();
+    if (systemId === cif.trim() || kycRefNo === companyKycRefNo) {
+      throw new InvalidFieldValueError(at('KYC_ID'), 'references the company itself');
+    }
+    if (seen.has(systemId)) {
+      throw new InvalidFieldValueError(at('KYC_ID'), 'duplicate within the same company');
+    }
+    seen.add(systemId);
+    const typed = { ...p, KYC_KEYPERSON_TYPE: type };
+    const common = {
+      parentKycRefNo: companyKycRefNo,
+      systemId,
+      relationshipId: this.relationshipId(typed, n),
+    };
+    if (this.identity === 'CIF_REFERENCE') {
+      return {
+        ...common,
+        relatedPartyType: type === 'C' ? CustomerType.CORPORATE : CustomerType.INDIVIDUAL,
+        existingCustomer: true,
+        kycRefNo,
+      };
+    }
+    // CIF_PARTY: a party call with the key person row's data (the CUSTOM row holds it)
+    if (p.HAS_CUSTOM_ROW === false) {
+      throw new MissingRequiredFieldError(at('STTM_KYC_CORP_KEYPERSONS_CUSTOM'));
+    }
+    return this.partyWithData(typed, n, common);
+  }
+
+  /** The party's data from the key person row (formId 3 / 4). */
+  private partyWithData(
+    p: FlexcubeRelatedPartyDto,
+    n: number,
+    common: { parentKycRefNo: string; systemId: string; relationshipId: number },
+  ): CanonicalRelatedPerson {
+    const at = (field: string) => `RELATED_PARTIES[${n}].${field}`;
+    if (p.KYC_KEYPERSON_TYPE === 'C') {
+      const out: CanonicalCorporateRelation = {
+        ...common,
+        relatedPartyType: CustomerType.CORPORATE,
+        businessName: requireText(p.NAME, at('NAME')),
+        nationality: requireText(p.ADDRESS_COUNTRY, at('ADDRESS_COUNTRY')),
+      };
+      this.assign(out, 'tradeNo', this.optional(p.TIN));
+      return out;
+    }
+    const out: CanonicalIndividualRelation = {
+      ...common,
+      relatedPartyType: CustomerType.INDIVIDUAL,
+      firstName: requireText(p.FIRST_NAME, at('FIRST_NAME')),
+      lastName: requireText(p.LAST_NAME, at('LAST_NAME')),
+      birthDate: this.date(requireText(p.DATE_OF_BIRTH, at('DATE_OF_BIRTH')), at('DATE_OF_BIRTH')),
+      nationality: requireText(p.NATIONALITY, at('NATIONALITY')),
+      citizenship: requireText(p.ADDRESS_COUNTRY, at('ADDRESS_COUNTRY')),
+      nid: requireText(p.PASSPORT_NUMBER, at('PASSPORT_NUMBER')),
+      issueDate: this.date(
+        requireText(p.PASSPORT_ISSUE_DATE, at('PASSPORT_ISSUE_DATE')),
+        at('PASSPORT_ISSUE_DATE'),
+      ),
+      validUntil: this.date(
+        requireText(p.PASSPORT_EXPIRY_DATE, at('PASSPORT_EXPIRY_DATE')),
+        at('PASSPORT_EXPIRY_DATE'),
+      ),
+    };
+    this.assign(out, 'birthPlace', this.optional(p.PLACE_OF_BIRTH));
+    this.assign(out, 'issuePlace', this.optional(p.PLACE_OF_ISSUE));
+    this.assign(out, 'nationalId', this.optional(p.NATIONAL_ID));
+    return out;
   }
 
   /** RELATIONSHIP code -> REIS id; unknown codes and codes not allowed for a company are rejected. */

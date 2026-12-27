@@ -69,6 +69,16 @@ export interface FlexcubeRelatedPartyDto {
   PASSPORT_EXPIRY_DATE?: string;
   PLACE_OF_ISSUE?: string;
   NATIONAL_ID?: string;
+  /**
+   * The KYC that KYC_ID references (STTM_KYC_MASTER, KYC_REF_NO = TRIM(KYC_ID)) and its CIF (STTM_CUSTOMER), used
+   * with FLEXCUBE_KEYPERSON_IDENTITY = CIF_*. Absent: no such KYC.
+   */
+  PERSON_KYC_TYPE?: string;
+  PERSON_KYC_AUTH_STAT?: string;
+  PERSON_KYC_RECORD_STAT?: string;
+  /** Number of STTM_CUSTOMER rows with that KYC_REF_NO (one to one, Abhilash 27/12/2026) and the CIF. */
+  PERSON_CIF_COUNT?: number;
+  PERSON_CIF?: string;
 }
 
 export interface FlexcubeCorporateDto {

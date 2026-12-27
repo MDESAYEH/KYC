@@ -1,3 +1,4 @@
+import { KeypersonIdentity } from '../../src/flexcube/related-party';
 import { FlexcubeCustomerRequest } from '../../src/flexcube/dto/flexcube-customer.request';
 import { FlexcubeStatusUpdate } from '../../src/flexcube/dto/flexcube-status-update';
 import { StrictIsoFlexcubeDateNormalizer } from '../../src/flexcube/flexcube-date-normalizer';
@@ -211,13 +212,17 @@ export const TEST_REIS_CONFIG: ReisConfig = Object.freeze({
 });
 
 /** The real mapper (strict ISO dates, Y/N resident) and transformer over in-memory reference mappings. */
-export function realMapping(mappings = new InMemoryReferenceMappings()) {
+export function realMapping(
+  mappings = new InMemoryReferenceMappings(),
+  identity: KeypersonIdentity = 'DOCUMENT',
+) {
   const refs = new ReferenceMappingService(mappings);
   return {
     mappings,
     mapper: new FlexcubeToCanonicalMapper(
       new StrictIsoFlexcubeDateNormalizer(),
       new YesNoResidentParser(),
+      identity,
     ),
     transformer: new CanonicalToReisTransformer(
       refs,
@@ -233,8 +238,9 @@ export function realWorkflow(deps: {
   reis: IReisOnboardingClient;
   updater: IFlexcubeStatusUpdater;
   mappings?: InMemoryReferenceMappings;
+  identity?: KeypersonIdentity;
 }): KycWorkflow {
-  const { mapper, transformer } = realMapping(deps.mappings);
+  const { mapper, transformer } = realMapping(deps.mappings, deps.identity);
   return new KycWorkflow(mapper, transformer, deps.cases, deps.reis, deps.updater);
 }
 

@@ -46,6 +46,8 @@ export interface AppConfig {
     stagingStatusInProgress: string;
     /** Column of STTM_KYC_CORP_KEYPERSONS holding the party type I / C (FLEXCUBE_KEYPERSON_TYPE_COLUMN). */
     keypersonTypeColumn: string;
+    /** FLEXCUBE_KEYPERSON_IDENTITY: DOCUMENT (default), CIF_PARTY or CIF_REFERENCE (flexcube/related-party.ts). */
+    keypersonIdentity: string;
     /** Attempts per CIF revision before it is set to E (FLEXCUBE_SYNC_MAX_ATTEMPTS, default 5). */
     syncMaxAttempts: number;
     /** Wait before another attempt (FLEXCUBE_SYNC_RETRY_DELAY_MS, default 60000). */
@@ -243,6 +245,7 @@ export function loadConfiguration(env: NodeJS.ProcessEnv = process.env): AppConf
       syncStartDate: str(env.FLEXCUBE_SYNC_START_DATE),
       stagingStatusInProgress: str(env.FLEXCUBE_STAGING_STATUS_IN_PROGRESS) ?? 'W',
       keypersonTypeColumn: str(env.FLEXCUBE_KEYPERSON_TYPE_COLUMN) ?? 'KYC_KEYPERSON_TYPE',
+      keypersonIdentity: str(env.FLEXCUBE_KEYPERSON_IDENTITY) ?? 'DOCUMENT',
       syncMaxAttempts: atLeast(num(env.FLEXCUBE_SYNC_MAX_ATTEMPTS) ?? 5, 1),
       syncRetryDelayMs: atLeast(num(env.FLEXCUBE_SYNC_RETRY_DELAY_MS) ?? 60_000, 1_000),
       syncRecheckDelayMs: atLeast(num(env.FLEXCUBE_SYNC_RECHECK_DELAY_MS) ?? 300_000, 1_000),

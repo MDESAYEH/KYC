@@ -50,4 +50,20 @@ export interface CanonicalCorporateRelation extends CanonicalRelationBase {
   nationality: string;
 }
 
-export type CanonicalRelatedPerson = CanonicalIndividualRelation | CanonicalCorporateRelation;
+/**
+ * Related party that is an existing REIS customer with their own FLEXCUBE KYC and CIF (FLEXCUBE_KEYPERSON_IDENTITY =
+ * CIF_REFERENCE, V1.6 SC-016): referenced only, never sent as a party. systemId is their CIF.
+ */
+export interface CanonicalExistingCustomerRelation extends CanonicalRelationBase {
+  readonly relatedPartyType: CustomerType;
+  readonly existingCustomer: true;
+  /** KYC_REF_NO of the key person's own KYC: the company waits until REIS has answered it. */
+  kycRefNo: string;
+}
+
+export type CanonicalRelatedPerson =
+  CanonicalIndividualRelation | CanonicalCorporateRelation | CanonicalExistingCustomerRelation;
+
+export const isExistingCustomerRelation = (
+  r: CanonicalRelatedPerson,
+): r is CanonicalExistingCustomerRelation => 'existingCustomer' in r && r.existingCustomer === true;

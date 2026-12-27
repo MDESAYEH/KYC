@@ -28,12 +28,15 @@ export interface ReisV16Calls {
 export function toV16Calls(plan: ReisOnboardingRequest): ReisV16Calls {
   const entries = plan.relations as ReisRelationEntry[];
   return {
-    relations: entries.map((r) => ({
-      systemName: r.systemName,
-      systemId: r.systemId,
-      formId: r.formId,
-      items: r.items,
-    })),
+    // an existing REIS customer (SC-016) has no party call: only the reference below
+    relations: entries
+      .filter((r) => !('existingCustomer' in r && r.existingCustomer === true))
+      .map((r) => ({
+        systemName: r.systemName,
+        systemId: r.systemId,
+        formId: r.formId,
+        items: r.items as ReisRelationOnboardingRequest['items'],
+      })),
     customer: {
       systemName: plan.systemName,
       systemId: plan.systemId,

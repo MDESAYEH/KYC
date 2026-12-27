@@ -187,6 +187,11 @@ export class FlexcubeKycSource {
           PASSPORT_EXPIRY_DATE: oracleDate(k.PASSPORT_EXPIRY_DATE),
           PLACE_OF_ISSUE: text(k.PLACE_OF_ISSUE),
           NATIONAL_ID: text(k.NATIONAL_ID),
+          PERSON_KYC_TYPE: text(k.PERSON_KYC_TYPE),
+          PERSON_KYC_AUTH_STAT: text(k.PERSON_KYC_AUTH_STAT),
+          PERSON_KYC_RECORD_STAT: text(k.PERSON_KYC_RECORD_STAT),
+          PERSON_CIF_COUNT: Number(k.PERSON_CIF_COUNT ?? 0),
+          PERSON_CIF: text(k.PERSON_CIF),
         }) as FlexcubeRelatedPartyDto,
     );
   }

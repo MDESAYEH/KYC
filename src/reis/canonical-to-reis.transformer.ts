@@ -7,6 +7,7 @@ import {
   CanonicalKycCustomer,
   CanonicalRelatedPerson,
   CustomerType,
+  isExistingCustomerRelation,
 } from '../canonical';
 import { requireText } from '../canonical/field-guards';
 import {
@@ -227,6 +228,22 @@ export class CanonicalToReisTransformer implements ICanonicalToReisTransformer {
         );
       }
       seen.add(systemId);
+      if (isExistingCustomerRelation(relation)) {
+        const individual = relation.relatedPartyType === CustomerType.INDIVIDUAL;
+        entries.push({
+          formId: individual ? 3 : 4,
+          items: {},
+          relationshipId: this.relationshipId(
+            relation.relationshipId,
+            individual ? INDIVIDUAL_RELATION_IDS : CORPORATE_RELATION_IDS,
+          ),
+          systemName: this.config.systemName,
+          systemId,
+          existingCustomer: true,
+          kycRefNo: relation.kycRefNo,
+        });
+        continue;
+      }
       entries.push(
         relation.relatedPartyType === CustomerType.INDIVIDUAL
           ? await this.individualRelation(systemId, relation)

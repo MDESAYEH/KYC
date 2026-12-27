@@ -90,7 +90,22 @@ export interface ReisCorporateRelationEntry {
   systemId: string;
 }
 
-export type ReisRelationEntry = ReisIndividualRelationEntry | ReisCorporateRelationEntry;
+/**
+ * A related party that is an existing REIS customer (V1.6 SC-016): kept in the plan with its own KYC_REF_NO (never
+ * sent), no party call; the customer call references it like any other.
+ */
+export interface ReisExistingCustomerRelationEntry {
+  formId: 3 | 4;
+  items: Record<string, never>;
+  relationshipId: ReisRelationshipId;
+  systemName: string;
+  systemId: string;
+  existingCustomer: true;
+  kycRefNo: string;
+}
+
+export type ReisRelationEntry =
+  ReisIndividualRelationEntry | ReisCorporateRelationEntry | ReisExistingCustomerRelationEntry;
 
 /**
  * V1.6 step 1: one searchOnboardCustomer call per related party, BEFORE the customer. Its own systemId; HTTP 200

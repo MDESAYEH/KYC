@@ -1,6 +1,6 @@
 import { Logger } from '@nestjs/common';
 import { CanonicalKycCustomer, CustomerType } from '../canonical';
-import { ReisOnboardingRequest, ReisOnboardingResponse } from '../reis/dto';
+import { ReisOnboardingRequest, ReisOnboardingResponse, ReisRelationEntry } from '../reis/dto';
 import { FlexcubeUpdateStatus, KycRequestStatus } from '../common/kyc-status';
 import { FlexcubeCustomerRequest } from '../flexcube/dto/flexcube-customer.request';
 import {
@@ -192,7 +192,34 @@ export class KycWorkflow implements IKycWorkflow {
     if (reisSystemId === null || reisRequest.systemId !== reisSystemId) {
       throw new Error('Internal error: REIS systemId does not match the submission identity');
     }
+    const waiting = await this.relatedCustomersNotInReis(reisRequest);
+    if (waiting !== null) return { failure: waiting };
     return { canonicalType: canonical.customerType, reisRequest, reisSystemId };
+  }
+
+  /**
+   * FLEXCUBE_KEYPERSON_IDENTITY = CIF_REFERENCE: a key person referenced as an existing REIS customer must have been
+   * answered by REIS (their own KYC sent) before the company, or REIS refuses the unknown relation. Until then the
+   * company fails validation and the recheck tries it again (every FLEXCUBE_SYNC_RECHECK_DELAY_MS).
+   */
+  private async relatedCustomersNotInReis(
+    reisRequest: ReisOnboardingRequest,
+  ): Promise<FailureClassification | null> {
+    const entries = (reisRequest.relations ?? []) as ReisRelationEntry[];
+    for (const [n, r] of entries.entries()) {
+      if (!('existingCustomer' in r) || r.existingCustomer !== true) continue;
+      const person = await this.cases.findByKycRefNo(r.kycRefNo);
+      if (!person || (person.reisCustomerId === null && person.reisId === null)) {
+        return {
+          stage: 'VALIDATION',
+          code: 'RELATED_PARTY_NOT_IN_REIS',
+          message: `RELATED_PARTIES[${n}].KYC_ID: the key person's own KYC has not been answered by REIS yet`,
+          requestMayHaveReachedReis: false,
+          persist: KycRequestStatus.VALIDATION_FAILED,
+        };
+      }
+    }
+    return null;
   }
 
   /** Creates the case, or reopens it for a retry or an amendment; a concurrent submission wins as DUPLICATE. */

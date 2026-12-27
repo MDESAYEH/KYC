@@ -56,6 +56,29 @@ date (UAT1: 2026-05-31). It is the date of the whole revision, not of each owner
 FLEXCUBE gave none (`relationEndDate`, `src/kyc/kyc.workflow.ts`); that case is logged as
 `reis.relations.endDateFallback` (count only) so the date can be checked in REIS.
 
+## Key persons with their own KYC and CIF (FLEXCUBE_KEYPERSON_IDENTITY)
+
+Agreed in principle on 24/12/2026 (bank, Finexta, Vneuron), confirmed by Finexta on 27/12/2026: each key person has
+their own retail or corporate KYC and CIF; in STDKYCMN, Key Persons, `KYC_ID` holds that KYC's `KYC_REF_NO` (typed by
+the user, mandatory, primary key); one KYC has exactly one CIF; the key person's CIF goes through the trigger like any
+customer; a change of the key person's KYC sets R on that KYC only, not on the linked companies.
+
+| Value                | systemId of the party                                | Party call                                       | Company waits                                |
+| -------------------- | ---------------------------------------------------- | ------------------------------------------------ | -------------------------------------------- |
+| `DOCUMENT` (default) | NATIONAL_ID, else PASSPORT_NUMBER; TIN for a company | formId 3 / 4, key person row data                | no                                           |
+| `CIF_PARTY`          | the CIF of the KYC in `KYC_ID`                       | formId 3 / 4, key person row data                | no                                           |
+| `CIF_REFERENCE`      | the CIF of the KYC in `KYC_ID`                       | none: existing REIS customer referenced (SC-016) | until REIS answered the key person's own KYC |
+
+With `CIF_*`, before REIS, `KYC_ID` must reference an authorized (`AUTH_STAT` A), open (`RECORD_STAT` O) KYC of the
+right type (R = individual, C = company; it must match the CUSTOM row's type when there is one) with exactly one CIF,
+other than the company itself and not twice in the company; otherwise the company fails validation, naming the field.
+With `CIF_REFERENCE` the company fails validation with `RELATED_PARTY_NOT_IN_REIS` while a key person's own KYC has no
+REIS answer in the adapter, and the recheck sends it once it has. The plan keeps the key person's `KYC_REF_NO`
+(`existingCustomer`, `kycRefNo`), never sent to REIS. Moving from `DOCUMENT` to a `CIF_*` value ends, on each
+company's next revision, the relationships sent with the old identifiers and creates the new ones (UAT; Production
+starts with the chosen value). Pending: Vneuron's answer (SC-016 reference or party call), the company PEP from the
+key persons' KYC.
+
 ## Open
 
 - Relationship start date: none is sent, so REIS sets the time of each update (Vneuron 23/12/2026: it depends on the

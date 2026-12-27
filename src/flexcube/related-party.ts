@@ -47,3 +47,21 @@ export const relatedPartySystemId = (party: {
   const passport = clean(party.PASSPORT_NUMBER);
   return passport === undefined ? undefined : { systemId: passport, field: 'PASSPORT_NUMBER' };
 };
+
+/**
+ * How a key person is identified in REIS (FLEXCUBE_KEYPERSON_IDENTITY; meeting of 24/12/2026, Finexta 27/12/2026):
+ *  - DOCUMENT (default): NATIONAL_ID, else PASSPORT_NUMBER; TIN for a company (relatedPartySystemId). Data from the key
+ *    person row.
+ *  - CIF_PARTY: the key person has their own KYC, referenced by STTM_KYC_CORP_KEYPERSONS.KYC_ID (its KYC_REF_NO,
+ *    typed by the user); systemId = that KYC's CIF. Still one party call (formId 3 / 4) with the key person row data.
+ *  - CIF_REFERENCE: same identity, but the key person is an existing REIS customer (sent from their own KYC): the
+ *    company only references them (systemId, relationshipId, items {}), no party call (V1.6 SC-016). The company
+ *    waits until each such key person has been answered by REIS.
+ */
+export const KEYPERSON_IDENTITIES = ['DOCUMENT', 'CIF_PARTY', 'CIF_REFERENCE'] as const;
+export type KeypersonIdentity = (typeof KEYPERSON_IDENTITIES)[number];
+export const KEYPERSON_IDENTITY = Symbol('KEYPERSON_IDENTITY');
+
+/** STTM_KYC_MASTER.KYC_CUST_TYPE of the referenced KYC -> key person type: R (retail) = I, C = C. */
+export const keypersonTypeOfKyc = (kycCustType: string | undefined): 'I' | 'C' | undefined =>
+  kycCustType === 'R' ? 'I' : kycCustType === 'C' ? 'C' : undefined;
