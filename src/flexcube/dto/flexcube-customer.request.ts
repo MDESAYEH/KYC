@@ -85,6 +85,23 @@ export interface FlexcubeRelatedPartyDto {
   PERSON_ACCOUNTS?: number;
   /** PEP (Y / N) of the referenced KYC (retail, else corporate custom). */
   PERSON_PEP?: string;
+  /**
+   * The referenced KYC's own data for a party call (FLEXCUBE_KEYPERSON_IDENTITY = CIF; Abhilash 28/12/2026): the KYC
+   * first, else the CIF. Individual: names, birth, nationality (also citizenship), passport, national id. Company:
+   * business name, country, trade licence.
+   */
+  PERSON_FIRST_NAME?: string;
+  PERSON_LAST_NAME?: string;
+  PERSON_BIRTH_DATE?: string;
+  PERSON_BIRTH_PLACE?: string;
+  PERSON_NATIONALITY?: string;
+  PERSON_PASSPORT_NO?: string;
+  PERSON_PPT_ISS_DATE?: string;
+  PERSON_PPT_EXP_DATE?: string;
+  PERSON_NATIONAL_ID?: string;
+  PERSON_BUSINESS_NAME?: string;
+  PERSON_COMPANY_COUNTRY?: string;
+  PERSON_TRADE_NO?: string;
 }
 
 export interface FlexcubeCorporateDto {

@@ -92,10 +92,16 @@ starts with the chosen value).
 - **Company PEP** (formId 2 `pep`, "Any related party is a PEP?"): true when the company's own flag is Y or any key
   person is PEP (Y) in their own KYC (`STTM_KYC_RETAIL.PEP`, else `STTM_KYC_CORPORATE_CUSTOM.PEP`).
 
-Pending (Finexta): the formId 3 data of a key person without an account still comes from the key person row; the
-sources in their individual KYC (passport issue date, national ID) are to be confirmed. Whether a first account sets
-U on the CIF is to be confirmed (until then the recheck finds it). With many key persons without an account, their
-rechecks share the recheck pass.
+- **The party data of a key person without an account** (`CIF`, formId 3; Finexta 28/12/2026) comes from their own
+  KYC, else their CIF: names `STTM_KYC_RETAIL_CUSTOM` else `STTM_CUST_PERSONAL`; birth date, passport number and
+  expiry `STTM_KYC_RETAIL` else `STTM_CUST_PERSONAL`; nationality `STTM_KYC_RETAIL` else `STTM_CUSTOMER`, and the
+  same value as citizenship; passport issue date and national ID `STTM_CUST_PERSONAL` only. The place of issue has no
+  named source and stays the key person row's. A company key person (formId 4): `STTM_KYC_CORPORATE_CUSTOM`
+  business name, `STTM_KYC_CORPORATE` country and trade licence. A missing field fails validation as
+  `RELATED_PARTIES[n].KYC.<column>`.
+- **A first account** does not touch the CIF or the KYC (Finexta 28/12/2026: account creation only checks
+  `REIS_FINAL_STATUS`), so a key person who opens an account is not resent by a trigger: the recheck of their
+  `NO_ACCOUNT_YET` case sends them. With many key persons without an account, their rechecks share the recheck pass.
 
 ## Open
 

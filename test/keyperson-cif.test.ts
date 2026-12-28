@@ -208,7 +208,13 @@ describe('Key persons with their own KYC and CIF (FLEXCUBE_KEYPERSON_IDENTITY)',
     it('with an account: existing customer reference; without: party call with the CIF; MOD_NO kept in the plan only', async () => {
       const { mapper, transformer } = realMapping(undefined, 'CIF');
       const withAccount = linked({ PERSON_ACCOUNTS: 2, PERSON_KYC_MOD_NO: 4 });
-      const identifiedOnly = { ...linkedHolding(), PERSON_ACCOUNTS: 0, PERSON_KYC_MOD_NO: 7 };
+      const identifiedOnly = {
+        ...linkedHolding(),
+        PERSON_ACCOUNTS: 0,
+        PERSON_KYC_MOD_NO: 7,
+        PERSON_BUSINESS_NAME: 'Test Holding From KYC',
+        PERSON_COMPANY_COUNTRY: 'LY',
+      };
       const plan = (await transformer.transform(
         mapper.map(company([withAccount, identifiedOnly])),
       )) as ReisOnboardingRequest;
@@ -226,6 +232,34 @@ describe('Key persons with their own KYC and CIF (FLEXCUBE_KEYPERSON_IDENTITY)',
       assert.deepEqual(
         (plan.relations as { kycModNo?: number }[]).map((r) => r.kycModNo),
         [4, 7],
+      );
+    });
+
+    it('without an account: the party data comes from their own KYC, else CIF (Abhilash 28/12/2026)', () => {
+      const own = {
+        PERSON_ACCOUNTS: 0,
+        PERSON_FIRST_NAME: 'Kyc',
+        PERSON_LAST_NAME: 'Person',
+        PERSON_BIRTH_DATE: '1980-02-03',
+        PERSON_NATIONALITY: 'LY',
+        PERSON_PASSPORT_NO: 'P0000KYC',
+        PERSON_PPT_ISS_DATE: '2020-01-01',
+        PERSON_PPT_EXP_DATE: '2030-01-01',
+        PERSON_NATIONAL_ID: '100000000001',
+      };
+      const [rel] = (map('CIF', [linked(own)]) as { relatedPersons?: unknown })
+        .relatedPersons as Record<string, unknown>[];
+      assert.equal(rel.firstName, 'Kyc');
+      assert.equal(rel.lastName, 'Person');
+      assert.equal(rel.nid, 'P0000KYC');
+      assert.equal(rel.nationalId, '100000000001');
+      assert.equal(rel.nationality, 'LY');
+      assert.equal(rel.citizenship, 'LY', 'citizenship = nationality');
+      assert.equal(rel.systemId, PERSON_CIF);
+      // the passport issue date is only on the CIF: missing → validation names the KYC field
+      assert.match(
+        refusal('CIF', linked({ ...own, PERSON_PPT_ISS_DATE: undefined })),
+        /RELATED_PARTIES\[0\]\.KYC\.PPT_ISS_DATE/,
       );
     });
 

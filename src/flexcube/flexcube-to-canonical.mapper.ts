@@ -264,11 +264,64 @@ export class FlexcubeToCanonicalMapper implements IFlexcubeToCanonicalMapper {
         kycRefNo,
       };
     }
-    // CIF_PARTY, or CIF for a key person without an account: a party call with the key person row's data
+    // CIF, key person without an account: a party call with their own KYC's data (Abhilash 28/12/2026)
+    if (this.identity === 'CIF') return this.partyFromOwnKyc(typed, n, common);
+    // CIF_PARTY: a party call with the key person row's data
     if (p.HAS_CUSTOM_ROW === false) {
       throw new MissingRequiredFieldError(at('STTM_KYC_CORP_KEYPERSONS_CUSTOM'));
     }
     return this.partyWithData(typed, n, common);
+  }
+
+  /**
+   * The party's data from their own KYC (KYC first, else CIF; Abhilash 28/12/2026). Citizenship = nationality. Fields
+   * named in errors as the key person's: RELATED_PARTIES[n].KYC.<column>.
+   */
+  private partyFromOwnKyc(
+    p: FlexcubeRelatedPartyDto,
+    n: number,
+    common: {
+      parentKycRefNo: string;
+      systemId: string;
+      relationshipId: number;
+      personKycModNo?: number;
+    },
+  ): CanonicalRelatedPerson {
+    const at = (field: string) => `RELATED_PARTIES[${n}].KYC.${field}`;
+    if (p.KYC_KEYPERSON_TYPE === 'C') {
+      const out: CanonicalCorporateRelation = {
+        ...common,
+        relatedPartyType: CustomerType.CORPORATE,
+        businessName: requireText(p.PERSON_BUSINESS_NAME, at('CRP_BUSINESS_NAME')),
+        nationality: requireText(p.PERSON_COMPANY_COUNTRY, at('PARENT_CMPNY_COUNTRY')),
+      };
+      this.assign(out, 'tradeNo', this.optional(p.PERSON_TRADE_NO));
+      return out;
+    }
+    const nationality = requireText(p.PERSON_NATIONALITY, at('NATIONALITY'));
+    const out: CanonicalIndividualRelation = {
+      ...common,
+      relatedPartyType: CustomerType.INDIVIDUAL,
+      firstName: requireText(p.PERSON_FIRST_NAME, at('FIRST_NAME')),
+      lastName: requireText(p.PERSON_LAST_NAME, at('LAST_NAME')),
+      birthDate: this.date(requireText(p.PERSON_BIRTH_DATE, at('BIRTH_DATE')), at('BIRTH_DATE')),
+      nationality,
+      citizenship: nationality,
+      nid: requireText(p.PERSON_PASSPORT_NO, at('PASSPORT_NO')),
+      issueDate: this.date(
+        requireText(p.PERSON_PPT_ISS_DATE, at('PPT_ISS_DATE')),
+        at('PPT_ISS_DATE'),
+      ),
+      validUntil: this.date(
+        requireText(p.PERSON_PPT_EXP_DATE, at('PASSPORT_EXPIRY_DATE')),
+        at('PASSPORT_EXPIRY_DATE'),
+      ),
+    };
+    this.assign(out, 'birthPlace', this.optional(p.PERSON_BIRTH_PLACE));
+    // no source named for the place of issue in the KYC / CIF: the key person row's, when filled
+    this.assign(out, 'issuePlace', this.optional(p.PLACE_OF_ISSUE));
+    this.assign(out, 'nationalId', this.optional(p.PERSON_NATIONAL_ID));
+    return out;
   }
 
   /** The party's data from the key person row (formId 3 / 4). */

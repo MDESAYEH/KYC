@@ -205,6 +205,18 @@ export class FlexcubeKycSource {
               : Number(k.PERSON_KYC_MOD_NO),
           PERSON_ACCOUNTS: Number(k.PERSON_ACCOUNTS ?? 0),
           PERSON_PEP: text(k.PERSON_PEP),
+          PERSON_FIRST_NAME: text(k.PERSON_FIRST_NAME),
+          PERSON_LAST_NAME: text(k.PERSON_LAST_NAME),
+          PERSON_BIRTH_DATE: oracleDate(k.PERSON_BIRTH_DATE),
+          PERSON_BIRTH_PLACE: text(k.PERSON_BIRTH_PLACE),
+          PERSON_NATIONALITY: text(k.PERSON_NATIONALITY),
+          PERSON_PASSPORT_NO: text(k.PERSON_PASSPORT_NO),
+          PERSON_PPT_ISS_DATE: oracleDate(k.PERSON_PPT_ISS_DATE),
+          PERSON_PPT_EXP_DATE: oracleDate(k.PERSON_PPT_EXP_DATE),
+          PERSON_NATIONAL_ID: text(k.PERSON_NATIONAL_ID),
+          PERSON_BUSINESS_NAME: text(k.PERSON_BUSINESS_NAME),
+          PERSON_COMPANY_COUNTRY: text(k.PERSON_COMPANY_COUNTRY),
+          PERSON_TRADE_NO: text(k.PERSON_TRADE_NO),
         }) as FlexcubeRelatedPartyDto,
     );
   }
