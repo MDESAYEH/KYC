@@ -1,4 +1,5 @@
-export type TransformationErrorKind = 'MISSING_FIELD' | 'INVALID_VALUE' | 'RULE_NOT_CONFIGURED';
+export type TransformationErrorKind =
+  'MISSING_FIELD' | 'INVALID_VALUE' | 'RULE_NOT_CONFIGURED' | 'AWAITING_ACCOUNT';
 
 /**
  * Typed, permanent (non-retryable) failures raised BEFORE any REIS call. Messages name fields
@@ -45,6 +46,21 @@ export class SourceOfIncomeRuleNotConfiguredError extends TransformationError {
     super(
       `Source of Income rule is not configured: ${selectedCount} income sources were selected and the Bank has not defined how to combine them`,
       'source_income_individual',
+    );
+  }
+}
+
+/**
+ * FLEXCUBE_KEYPERSON_IDENTITY = CIF (Vneuron 28/12/2026): a CIF without any account (e.g. a key person created only to
+ * be identified) is never sent to REIS as a customer; it goes to REIS as a company's related party. The submission
+ * waits (validation, rechecked) and is sent as a customer once the CIF has an account.
+ */
+export class AwaitingAccountError extends TransformationError {
+  readonly kind = 'AWAITING_ACCOUNT' as const;
+  constructor() {
+    super(
+      'The CIF has no account yet: it is sent to REIS as a customer once it has one',
+      'STTM_CUST_ACCOUNT',
     );
   }
 }

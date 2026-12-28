@@ -57,8 +57,13 @@ export const relatedPartySystemId = (party: {
  *  - CIF_REFERENCE: same identity, but the key person is an existing REIS customer (sent from their own KYC): the
  *    company only references them (systemId, relationshipId, items {}), no party call (V1.6 SC-016). The company
  *    waits until each such key person has been answered by REIS.
+ *  - CIF (Vneuron 28/12/2026, the rule to use): identity as CIF_*, and per key person: one with an account is an
+ *    existing REIS customer (CIF_REFERENCE behaviour); one without an account gets a party call (CIF_PARTY
+ *    behaviour). A CIF without any account is never sent as a customer (AwaitingAccountError). The company PEP is
+ *    true when it or any key person is PEP. A change of a key person's KYC sets R on the linked companies.
  */
-export const KEYPERSON_IDENTITIES = ['DOCUMENT', 'CIF_PARTY', 'CIF_REFERENCE'] as const;
+export const KEYPERSON_IDENTITIES = ['DOCUMENT', 'CIF_PARTY', 'CIF_REFERENCE', 'CIF'] as const;
+
 export type KeypersonIdentity = (typeof KEYPERSON_IDENTITIES)[number];
 export const KEYPERSON_IDENTITY = Symbol('KEYPERSON_IDENTITY');
 

@@ -15,6 +15,11 @@ interface CanonicalRelationBase {
    */
   systemId: string;
   relationshipId: number;
+  /**
+   * STTM_KYC_MASTER.MOD_NO of the key person's own KYC (FLEXCUBE_KEYPERSON_IDENTITY = CIF_*): kept in the stored plan,
+   * never sent, so a key person's change makes the company's next revaluation differ and be sent.
+   */
+  personKycModNo?: number;
 }
 
 /** Related party that is an individual (REIS formId 3). */

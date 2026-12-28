@@ -214,6 +214,29 @@ describe('TriggerSyncService: new CIF revision (trigger U)', () => {
     );
   });
 
+  it('FLEXCUBE_KEYPERSON_IDENTITY = CIF: a key person handled (U or R) sets its linked companies P -> R, once', async () => {
+    const s = setup({ revalueLinkedCompanies: true });
+    newCif(s, CIF, KYC_REF, 3);
+    s.db.addCif('99900010', 'KYC-COMPANY', { modNo: 1, type: 'C', trigger: 'P' });
+    s.db.addCif('99900011', 'KYC-OTHER', { modNo: 1, type: 'C', trigger: 'P' });
+    s.db.keypersons.set('KYC-COMPANY', [KYC_REF]);
+    s.db.keypersons.set('KYC-OTHER', ['SOMEONE-ELSE']);
+    s.workflow.willReturn(onboarded(ReisOnboardingStatus.CLEAN));
+    await s.service.runOnce();
+    assert.equal(s.db.triggers.get('99900010')?.readyToScan, 'R', 'linked company sent again');
+    assert.equal(s.db.triggers.get('99900011')?.readyToScan, 'P', 'other company untouched');
+    assert.equal(logs.of('flexcube.trigger.linkedCompaniesRevalued').length, 1);
+
+    // off (default): nothing is touched
+    const off = setup();
+    newCif(off, CIF, KYC_REF, 3);
+    off.db.addCif('99900010', 'KYC-COMPANY', { modNo: 1, type: 'C', trigger: 'P' });
+    off.db.keypersons.set('KYC-COMPANY', [KYC_REF]);
+    off.workflow.willReturn(onboarded(ReisOnboardingStatus.CLEAN));
+    await off.service.runOnce();
+    assert.equal(off.db.triggers.get('99900010')?.readyToScan, 'P');
+  });
+
   it('a PENDING answer also writes REIS_FINAL_STATUS = PENDING', async () => {
     const s = setup();
     newCif(s);

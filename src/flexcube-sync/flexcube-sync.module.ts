@@ -113,7 +113,11 @@ export function createTriggerSync(
       flexcube.syncStartDate,
       flexcube.stagingStatusInProgress,
     ),
-    new FlexcubeKycSource(executor, flexcube.keypersonTypeColumn),
+    new FlexcubeKycSource(
+      executor,
+      flexcube.keypersonTypeColumn,
+      flexcube.keypersonIdentity === 'CIF',
+    ),
     new StagingSubmissionRepository(
       returningExecutor(executor),
       flexcube.stagingTable,
@@ -128,6 +132,7 @@ export function createTriggerSync(
       cifAllowlist: new Set(flexcube.syncCifAllowlist),
       scanTimeEnabled: flexcube.scanTimeEnabled,
       revalueMinGapMs: flexcube.syncRevalueMinGapMs,
+      revalueLinkedCompanies: flexcube.keypersonIdentity === 'CIF',
     },
   );
 }

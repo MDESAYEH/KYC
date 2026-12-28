@@ -216,6 +216,18 @@ export const markScanTimeSql = `UPDATE ${customerTriggerTable} t
                                   WHERE m.KYC_REF_NO = t.KYC_REF_NO))
   WHERE t.CUSTOMER_NO = :customerNo AND t.KYC_REF_NO = :kycRefNo`;
 
+/**
+ * FLEXCUBE_KEYPERSON_IDENTITY = CIF (Vneuron 28/12/2026): after a key person's own KYC changed, every company whose
+ * key persons reference it (STTM_KYC_CORP_KEYPERSONS.KYC_ID) is sent again: its trigger P -> R. A trigger at U, R or E
+ * is left as it is (that company is already on its way).
+ */
+export const revalueLinkedCompaniesSql = `UPDATE ${customerTriggerTable} t
+    SET READY_TO_SCAN = :revalueStatus
+  WHERE t.READY_TO_SCAN = :pickedStatus
+    AND t.KYC_REF_NO <> :kycRefNo
+    AND t.KYC_REF_NO IN (SELECT k.KYC_REF_NO FROM STTM_KYC_CORP_KEYPERSONS k
+                          WHERE TRIM(k.KYC_ID) = :kycRefNo)`;
+
 const toWork = (r: SqlRow, picked: boolean, recheck = false): TriggerWork => ({
   customerNo: String(r.CUSTOMER_NO),
   kycRefNo: String(r.KYC_REF_NO),
@@ -364,6 +376,16 @@ export class CustomerTriggerSource {
       readyStatus: startingTrigger(work),
     });
     return rowsAffected === 1;
+  }
+
+  /** Companies linked to this key person's KYC: P -> R; how many were set. */
+  async revalueLinkedCompanies(kycRefNo: string): Promise<number> {
+    const { rowsAffected } = await this.db.execute(revalueLinkedCompaniesSql, {
+      revalueStatus: TRIGGER_REVALUE,
+      pickedStatus: TRIGGER_PICKED,
+      kycRefNo,
+    });
+    return rowsAffected;
   }
 
   /** U / R / P -> E. A trigger FCUBS set to a newer U / R meanwhile is not touched. */

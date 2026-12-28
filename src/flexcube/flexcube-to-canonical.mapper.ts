@@ -12,6 +12,7 @@ import { requireText } from '../canonical/field-guards';
 import {
   InvalidFieldValueError,
   MissingRequiredFieldError,
+  AwaitingAccountError,
 } from '../canonical/transformation.errors';
 import { parseStrictNumber } from '../common/strict-number';
 import { CORPORATE_RELATION_IDS } from '../reis/dto';
@@ -55,6 +56,8 @@ export class FlexcubeToCanonicalMapper implements IFlexcubeToCanonicalMapper {
   }
 
   map(request: FlexcubeCustomerRequest): CanonicalKycCustomer {
+    // a CIF without any account is not a REIS customer (Vneuron 28/12/2026): it waits for its first account
+    if (this.identity === 'CIF' && request.ACCOUNT_COUNT === 0) throw new AwaitingAccountError();
     const base = {
       kycRefNo: requireText(request.KYC_REF_NO, 'KYC_REF_NO'),
       customerNo: this.optional(request.CUSTOMER_NO) ?? null,
@@ -130,6 +133,11 @@ export class FlexcubeToCanonicalMapper implements IFlexcubeToCanonicalMapper {
     this.assign(out, 'tradeNo', this.optional(c.TRADE_NO));
     const related = this.relatedPersons(base.kycRefNo, base.customerNo, c.RELATED_PARTIES);
     if (related.length > 0) out.relatedPersons = related;
+    // V1.6 formId 2 pep = "Any related party is a PEP?" (Vneuron 28/12/2026): the company's own flag or any key
+    // person flagged PEP in their own KYC
+    if (this.identity === 'CIF' && (c.RELATED_PARTIES ?? []).some((p) => p.PERSON_PEP === 'Y')) {
+      out.pep = true;
+    }
     return out;
   }
 
@@ -243,8 +251,12 @@ export class FlexcubeToCanonicalMapper implements IFlexcubeToCanonicalMapper {
       parentKycRefNo: companyKycRefNo,
       systemId,
       relationshipId: this.relationshipId(typed, n),
+      ...(p.PERSON_KYC_MOD_NO !== undefined ? { personKycModNo: p.PERSON_KYC_MOD_NO } : {}),
     };
-    if (this.identity === 'CIF_REFERENCE') {
+    const existingCustomer =
+      this.identity === 'CIF_REFERENCE' ||
+      (this.identity === 'CIF' && (p.PERSON_ACCOUNTS ?? 0) > 0);
+    if (existingCustomer) {
       return {
         ...common,
         relatedPartyType: type === 'C' ? CustomerType.CORPORATE : CustomerType.INDIVIDUAL,
@@ -252,7 +264,7 @@ export class FlexcubeToCanonicalMapper implements IFlexcubeToCanonicalMapper {
         kycRefNo,
       };
     }
-    // CIF_PARTY: a party call with the key person row's data (the CUSTOM row holds it)
+    // CIF_PARTY, or CIF for a key person without an account: a party call with the key person row's data
     if (p.HAS_CUSTOM_ROW === false) {
       throw new MissingRequiredFieldError(at('STTM_KYC_CORP_KEYPERSONS_CUSTOM'));
     }
@@ -263,7 +275,12 @@ export class FlexcubeToCanonicalMapper implements IFlexcubeToCanonicalMapper {
   private partyWithData(
     p: FlexcubeRelatedPartyDto,
     n: number,
-    common: { parentKycRefNo: string; systemId: string; relationshipId: number },
+    common: {
+      parentKycRefNo: string;
+      systemId: string;
+      relationshipId: number;
+      personKycModNo?: number;
+    },
   ): CanonicalRelatedPerson {
     const at = (field: string) => `RELATED_PARTIES[${n}].${field}`;
     if (p.KYC_KEYPERSON_TYPE === 'C') {

@@ -48,6 +48,12 @@ export interface TriggerSyncOptions {
   cifAllowlist: ReadonlySet<string>;
   /** Write STTM_CUSTOMER_CUSTOM.SCAN_TIME before each send (FLEXCUBE_SCAN_TIME_ENABLED). */
   scanTimeEnabled?: boolean;
+  /**
+   * FLEXCUBE_KEYPERSON_IDENTITY = CIF: after a KYC's new revision (U / R) was handled (sent, or refused before REIS),
+   * the companies whose key persons reference it are set to R (Vneuron 28/12/2026: a key person's update is followed
+   * by each linked company).
+   */
+  revalueLinkedCompanies?: boolean;
   now?: () => number;
 }
 
@@ -222,6 +228,15 @@ export class TriggerSyncService {
       });
       summary[result.outcome]++;
       technical = result.technical ? technical + 1 : 0;
+      if (
+        this.options.revalueLinkedCompanies &&
+        !item.recheck &&
+        !item.picked &&
+        result.outcome !== 'skipped' &&
+        !result.technical
+      ) {
+        await this.revalueLinkedCompanies(item, runId);
+      }
     }
     if (summary.found > 0) {
       this.logger[reported > 0 ? 'log' : 'debug']({
@@ -231,6 +246,29 @@ export class TriggerSyncService {
       });
     }
     return summary;
+  }
+
+  /** Never throws: a failure is logged, and the next change of the key person tries again. */
+  private async revalueLinkedCompanies(item: TriggerWork, runId: string): Promise<void> {
+    try {
+      const companies = await this.triggers.revalueLinkedCompanies(item.kycRefNo);
+      if (companies > 0) {
+        this.logger.log({
+          event: 'flexcube.trigger.linkedCompaniesRevalued',
+          runId,
+          kycRefNo: item.kycRefNo,
+          companies,
+        });
+      }
+    } catch (error) {
+      this.logger.error({
+        event: 'flexcube.trigger.failed',
+        runId,
+        kycRefNo: item.kycRefNo,
+        step: 'linkedCompanies',
+        error: errorCode(error),
+      });
+    }
   }
 
   /** Never throws: every failure leaves the staging row and the trigger in a defined state. */

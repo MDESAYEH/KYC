@@ -1,3 +1,4 @@
+import { KYC_ACCOUNT_COUNT_SQL } from '../flexcube/source/flexcube-kyc.queries';
 import { CustomerTriggerSource, TriggerWork } from '../flexcube/source/customer-trigger.source';
 import { FlexcubeKycSource } from '../flexcube/source/flexcube-kyc-source';
 import { IFlexcubeReturningExecutor, SqlBinds, SqlRow } from '../flexcube/staging/flexcube-staging';
@@ -99,6 +100,11 @@ export async function collectSqlCatalog(opts: CatalogOptions): Promise<CatalogEn
   await step('source.refreshCorporateSupport', () => source.refreshCorporateSupport(0));
   await step('source.load individual', () => source.load({ ...key, customerType: 'INDIVIDUAL' }));
   await step('source.load corporate', () => source.load({ ...key, customerType: 'CORPORATE' }));
+  // FLEXCUBE_KEYPERSON_IDENTITY = CIF: the account count read with each KYC (after the KYC itself, which the
+  // recording executor cannot return, so it is recorded on its own)
+  await step('source.load, account count', () =>
+    rec.query(KYC_ACCOUNT_COUNT_SQL, { kycRefNo: key.kycRefNo }),
+  );
 
   const trigger = new CustomerTriggerSource(rec, opts.stagingTable, since);
   const triggerNoCutOff = new CustomerTriggerSource(rec, opts.stagingTable);
@@ -124,6 +130,7 @@ export async function collectSqlCatalog(opts: CatalogOptions): Promise<CatalogEn
   await step('trigger.markPicked', () => trigger.markPicked(work));
   await step('trigger.markError', () => trigger.markError(work, true));
   await step('trigger.markScanTime', () => trigger.markScanTime(work));
+  await step('trigger.revalueLinkedCompanies', () => trigger.revalueLinkedCompanies('CATALOG'));
   await step('trigger.findRevaluations, individuals only', () =>
     trigger.findRevaluations(1, false, 300),
   );

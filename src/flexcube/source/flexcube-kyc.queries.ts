@@ -80,7 +80,12 @@ export const corporateKeypersonsSql = (typeColumn: string): string => `
          pm.KYC_CUST_TYPE AS PERSON_KYC_TYPE, pm.AUTH_STAT AS PERSON_KYC_AUTH_STAT,
          pm.RECORD_STAT AS PERSON_KYC_RECORD_STAT,
          (SELECT COUNT(*) FROM STTM_CUSTOMER pc WHERE pc.KYC_REF_NO = pm.KYC_REF_NO) AS PERSON_CIF_COUNT,
-         (SELECT MIN(pc.CUSTOMER_NO) FROM STTM_CUSTOMER pc WHERE pc.KYC_REF_NO = pm.KYC_REF_NO) AS PERSON_CIF
+         (SELECT MIN(pc.CUSTOMER_NO) FROM STTM_CUSTOMER pc WHERE pc.KYC_REF_NO = pm.KYC_REF_NO) AS PERSON_CIF,
+         pm.MOD_NO AS PERSON_KYC_MOD_NO,
+         (SELECT COUNT(*) FROM STTM_CUST_ACCOUNT pa JOIN STTM_CUSTOMER pc ON pc.CUSTOMER_NO = pa.CUST_NO
+           WHERE pc.KYC_REF_NO = pm.KYC_REF_NO AND NVL(pa.RECORD_STAT, 'O') <> 'C') AS PERSON_ACCOUNTS,
+         NVL((SELECT MAX(pr.PEP) FROM STTM_KYC_RETAIL pr WHERE pr.KYC_REF_NO = pm.KYC_REF_NO),
+             (SELECT MAX(pk.PEP) FROM STTM_KYC_CORPORATE_CUSTOM pk WHERE pk.KYC_REF_NO = pm.KYC_REF_NO)) AS PERSON_PEP
     FROM STTM_KYC_CORP_KEYPERSONS k
     LEFT JOIN STTM_KYC_CORP_KEYPERSONS_CUSTOM cu
       ON cu.KYC_REF_NO = k.KYC_REF_NO AND cu.KYC_ID = k.KYC_ID AND cu.NAME = k.NAME
@@ -91,3 +96,12 @@ export const corporateKeypersonsSql = (typeColumn: string): string => `
 export const CORPORATE_COUNTRIES_SQL = `
   SELECT OPERATION_COUNTRY FROM STTM_KYC_CORP_COUNTRY_CUSTOM
    WHERE KYC_REF_NO = :kycRefNo ORDER BY OPERATION_COUNTRY`;
+
+/**
+ * Accounts (not closed) of the customer(s) of a KYC (FLEXCUBE_KEYPERSON_IDENTITY = CIF): a CIF without any account is
+ * not sent to REIS as a customer (Vneuron 28/12/2026). An account still waiting for authorization counts (OBDX).
+ */
+export const KYC_ACCOUNT_COUNT_SQL = `
+  SELECT COUNT(*) AS N FROM STTM_CUST_ACCOUNT a
+    JOIN STTM_CUSTOMER c ON c.CUSTOMER_NO = a.CUST_NO
+   WHERE c.KYC_REF_NO = :kycRefNo AND NVL(a.RECORD_STAT, 'O') <> 'C'`;

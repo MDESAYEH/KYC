@@ -13,6 +13,7 @@ import {
 import {
   CORPORATE_COUNTRIES_SQL,
   corporateKeypersonsSql,
+  KYC_ACCOUNT_COUNT_SQL,
   CORPORATE_KYC_SQL,
   CORPORATE_PRODUCTS_SQL,
   INDIVIDUAL_KYC_SQL,
@@ -92,6 +93,8 @@ export class FlexcubeKycSource {
     private readonly db: IFlexcubeSqlExecutor,
     /** Column holding the key-person type (FLEXCUBE_KEYPERSON_TYPE_COLUMN). */
     keypersonTypeColumn: string = DEFAULT_KEYPERSON_TYPE_COLUMN,
+    /** FLEXCUBE_KEYPERSON_IDENTITY = CIF: also read the KYC's account count (ACCOUNT_COUNT). */
+    private readonly countAccounts = false,
   ) {
     this.typeColumn = assertSafeColumnName(keypersonTypeColumn);
     this.keypersonsSql = corporateKeypersonsSql(this.typeColumn);
@@ -118,9 +121,13 @@ export class FlexcubeKycSource {
   }
 
   async load(kyc: KycToLoad): Promise<FlexcubeCustomerRequest> {
-    return kyc.customerType === 'CORPORATE'
-      ? this.loadCorporate(kyc.kycRefNo)
-      : this.loadIndividual(kyc.kycRefNo);
+    const request =
+      kyc.customerType === 'CORPORATE'
+        ? await this.loadCorporate(kyc.kycRefNo)
+        : await this.loadIndividual(kyc.kycRefNo);
+    if (!this.countAccounts) return request;
+    const rows = await this.db.query(KYC_ACCOUNT_COUNT_SQL, { kycRefNo: kyc.kycRefNo });
+    return { ...request, ACCOUNT_COUNT: Number(rows[0]?.N ?? 0) };
   }
 
   private async one(sql: string, kycRefNo: string): Promise<SqlRow> {
@@ -192,6 +199,12 @@ export class FlexcubeKycSource {
           PERSON_KYC_RECORD_STAT: text(k.PERSON_KYC_RECORD_STAT),
           PERSON_CIF_COUNT: Number(k.PERSON_CIF_COUNT ?? 0),
           PERSON_CIF: text(k.PERSON_CIF),
+          PERSON_KYC_MOD_NO:
+            k.PERSON_KYC_MOD_NO === null || k.PERSON_KYC_MOD_NO === undefined
+              ? undefined
+              : Number(k.PERSON_KYC_MOD_NO),
+          PERSON_ACCOUNTS: Number(k.PERSON_ACCOUNTS ?? 0),
+          PERSON_PEP: text(k.PERSON_PEP),
         }) as FlexcubeRelatedPartyDto,
     );
   }

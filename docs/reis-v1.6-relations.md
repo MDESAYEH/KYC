@@ -63,11 +63,12 @@ their own retail or corporate KYC and CIF; in STDKYCMN, Key Persons, `KYC_ID` ho
 the user, mandatory, primary key); one KYC has exactly one CIF; the key person's CIF goes through the trigger like any
 customer; a change of the key person's KYC sets R on that KYC only, not on the linked companies.
 
-| Value                | systemId of the party                                | Party call                                       | Company waits                                |
-| -------------------- | ---------------------------------------------------- | ------------------------------------------------ | -------------------------------------------- |
-| `DOCUMENT` (default) | NATIONAL_ID, else PASSPORT_NUMBER; TIN for a company | formId 3 / 4, key person row data                | no                                           |
-| `CIF_PARTY`          | the CIF of the KYC in `KYC_ID`                       | formId 3 / 4, key person row data                | no                                           |
-| `CIF_REFERENCE`      | the CIF of the KYC in `KYC_ID`                       | none: existing REIS customer referenced (SC-016) | until REIS answered the key person's own KYC |
+| Value                                       | systemId of the party                                | Party call                                                                                                         | Company waits                                           |
+| ------------------------------------------- | ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------- |
+| `DOCUMENT` (default)                        | NATIONAL_ID, else PASSPORT_NUMBER; TIN for a company | formId 3 / 4, key person row data                                                                                  | no                                                      |
+| `CIF_PARTY`                                 | the CIF of the KYC in `KYC_ID`                       | formId 3 / 4, key person row data                                                                                  | no                                                      |
+| `CIF_REFERENCE`                             | the CIF of the KYC in `KYC_ID`                       | none: existing REIS customer referenced (SC-016)                                                                   | until REIS answered the key person's own KYC            |
+| `CIF` (Vneuron 28/12/2026, the rule to use) | the CIF of the KYC in `KYC_ID`                       | per key person: none when their customer has an account (existing REIS customer), formId 3 / 4 when they have none | for the key persons with an account, as `CIF_REFERENCE` |
 
 With `CIF_*`, before REIS, `KYC_ID` must reference an authorized (`AUTH_STAT` A), open (`RECORD_STAT` O) KYC of the
 right type (R = individual, C = company; it must match the CUSTOM row's type when there is one) with exactly one CIF,
@@ -76,8 +77,25 @@ With `CIF_REFERENCE` the company fails validation with `RELATED_PARTY_NOT_IN_REI
 REIS answer in the adapter, and the recheck sends it once it has. The plan keeps the key person's `KYC_REF_NO`
 (`existingCustomer`, `kycRefNo`), never sent to REIS. Moving from `DOCUMENT` to a `CIF_*` value ends, on each
 company's next revision, the relationships sent with the old identifiers and creates the new ones (UAT; Production
-starts with the chosen value). Pending: Vneuron's answer (SC-016 reference or party call), the company PEP from the
-key persons' KYC.
+starts with the chosen value).
+
+`CIF` also applies Vneuron's answers of 28/12/2026:
+
+- **A CIF without any account** (an account not closed in `STTM_CUST_ACCOUNT`; one waiting for authorization counts)
+  is never sent to REIS as a customer: the submission fails validation with `NO_ACCOUNT_YET` and the recheck sends it
+  as a customer once it has an account. Such a key person reaches REIS only as a related party (formId 3 / 4), so a
+  party call never overwrites a customer's own KYC form.
+- **A key person's change** (their own KYC's new revision, U or R, sent or refused before REIS) sets R on every company
+  whose key persons reference it (`STTM_KYC_CORP_KEYPERSONS.KYC_ID`), trigger P only
+  (`flexcube.trigger.linkedCompaniesRevalued`). The key person's `STTM_KYC_MASTER.MOD_NO` is kept in the company's
+  plan (`kycModNo`, never sent), so that revaluation differs from the previous one and is sent.
+- **Company PEP** (formId 2 `pep`, "Any related party is a PEP?"): true when the company's own flag is Y or any key
+  person is PEP (Y) in their own KYC (`STTM_KYC_RETAIL.PEP`, else `STTM_KYC_CORPORATE_CUSTOM.PEP`).
+
+Pending (Finexta): the formId 3 data of a key person without an account still comes from the key person row; the
+sources in their individual KYC (passport issue date, national ID) are to be confirmed. Whether a first account sets
+U on the CIF is to be confirmed (until then the recheck finds it). With many key persons without an account, their
+rechecks share the recheck pass.
 
 ## Open
 

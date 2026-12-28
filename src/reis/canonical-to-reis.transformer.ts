@@ -241,14 +241,16 @@ export class CanonicalToReisTransformer implements ICanonicalToReisTransformer {
           systemId,
           existingCustomer: true,
           kycRefNo: relation.kycRefNo,
+          ...(relation.personKycModNo !== undefined ? { kycModNo: relation.personKycModNo } : {}),
         });
         continue;
       }
-      entries.push(
+      const entry =
         relation.relatedPartyType === CustomerType.INDIVIDUAL
           ? await this.individualRelation(systemId, relation)
-          : await this.corporateRelation(systemId, relation),
-      );
+          : await this.corporateRelation(systemId, relation);
+      if (relation.personKycModNo !== undefined) entry.kycModNo = relation.personKycModNo;
+      entries.push(entry);
     }
     return entries;
   }

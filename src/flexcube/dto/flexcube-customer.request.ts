@@ -79,6 +79,12 @@ export interface FlexcubeRelatedPartyDto {
   /** Number of STTM_CUSTOMER rows with that KYC_REF_NO (one to one, Abhilash 27/12/2026) and the CIF. */
   PERSON_CIF_COUNT?: number;
   PERSON_CIF?: string;
+  /** STTM_KYC_MASTER.MOD_NO of the referenced KYC: a change of it makes the company's revaluation differ. */
+  PERSON_KYC_MOD_NO?: number;
+  /** Accounts (not closed) of the referenced KYC's customer: 0 = identified only (party call). */
+  PERSON_ACCOUNTS?: number;
+  /** PEP (Y / N) of the referenced KYC (retail, else corporate custom). */
+  PERSON_PEP?: string;
 }
 
 export interface FlexcubeCorporateDto {
@@ -117,6 +123,8 @@ export interface FlexcubeCustomerRequest {
   ACCOUNT_MANAGER_LOGIN: string;
   ACCOUNT_MANAGER_EMAIL: string;
   PEP: string;
+  /** Accounts (not closed) of this KYC's customer; read only with FLEXCUBE_KEYPERSON_IDENTITY = CIF. */
+  ACCOUNT_COUNT?: number;
   /**
    * CONFIRMED: FLEXCUBE stores PRODUCT_CODE (ACCOUNT_CLASS is reference only). One KYC can hold
    * several products (STTM_KYC_RETAIL_PRODUCT_CUSTOM / STTM_KYC_CORP_PRODUCT_CUSTOM rows).

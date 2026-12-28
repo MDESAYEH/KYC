@@ -80,6 +80,8 @@ export interface ReisIndividualRelationEntry {
   relationshipId: ReisRelationshipId;
   systemName: string;
   systemId: string;
+  /** Plan only, never sent: the key person's KYC MOD_NO (FLEXCUBE_KEYPERSON_IDENTITY = CIF_*). */
+  kycModNo?: number;
 }
 
 export interface ReisCorporateRelationEntry {
@@ -88,6 +90,8 @@ export interface ReisCorporateRelationEntry {
   relationshipId: ReisRelationshipId;
   systemName: string;
   systemId: string;
+  /** Plan only, never sent: the key person's KYC MOD_NO (FLEXCUBE_KEYPERSON_IDENTITY = CIF_*). */
+  kycModNo?: number;
 }
 
 /**
@@ -102,6 +106,8 @@ export interface ReisExistingCustomerRelationEntry {
   systemId: string;
   existingCustomer: true;
   kycRefNo: string;
+  /** Plan only, never sent: the key person's KYC MOD_NO. */
+  kycModNo?: number;
 }
 
 export type ReisRelationEntry =

@@ -203,4 +203,79 @@ describe('Key persons with their own KYC and CIF (FLEXCUBE_KEYPERSON_IDENTITY)',
       [[PERSON_CIF, [3]]],
     );
   });
+
+  describe('CIF (Vneuron 28/12/2026): reference or party call per key person, by account', () => {
+    it('with an account: existing customer reference; without: party call with the CIF; MOD_NO kept in the plan only', async () => {
+      const { mapper, transformer } = realMapping(undefined, 'CIF');
+      const withAccount = linked({ PERSON_ACCOUNTS: 2, PERSON_KYC_MOD_NO: 4 });
+      const identifiedOnly = { ...linkedHolding(), PERSON_ACCOUNTS: 0, PERSON_KYC_MOD_NO: 7 };
+      const plan = (await transformer.transform(
+        mapper.map(company([withAccount, identifiedOnly])),
+      )) as ReisOnboardingRequest;
+      const calls = toV16Calls(plan);
+      assert.deepEqual(
+        calls.relations.map((r) => [r.formId, r.systemId]),
+        [[4, HOLDING_CIF]],
+        'only the key person without an account gets a party call',
+      );
+      assert.deepEqual(
+        calls.customer.relations.map((r) => r.systemId),
+        [PERSON_CIF, HOLDING_CIF],
+      );
+      assert.ok(!JSON.stringify(calls).includes('kycModNo'), 'MOD_NO never sent');
+      assert.deepEqual(
+        (plan.relations as { kycModNo?: number }[]).map((r) => r.kycModNo),
+        [4, 7],
+      );
+    });
+
+    it("a key person's new KYC revision changes the company plan (its revaluation is sent, not skipped)", async () => {
+      const { mapper, transformer } = realMapping(undefined, 'CIF');
+      const build = async (modNo: number) =>
+        JSON.stringify(
+          await transformer.transform(
+            mapper.map(company([linked({ PERSON_ACCOUNTS: 1, PERSON_KYC_MOD_NO: modNo })])),
+          ),
+        );
+      assert.equal(await build(4), await build(4));
+      assert.notEqual(await build(4), await build(5));
+    });
+
+    it('company pep: true when any key person is PEP in their own KYC', () => {
+      const pepOf = (persons: FlexcubeRelatedPartyDto[], own = 'N') => {
+        const r = company(persons);
+        r.PEP = own;
+        const c = realMapping(undefined, 'CIF').mapper.map(r);
+        return c.pep;
+      };
+      assert.equal(pepOf([linked({ PERSON_ACCOUNTS: 1, PERSON_PEP: 'N' })]), false);
+      assert.equal(pepOf([linked({ PERSON_ACCOUNTS: 1, PERSON_PEP: 'Y' })]), true);
+      assert.equal(pepOf([linked({ PERSON_ACCOUNTS: 1, PERSON_PEP: 'N' })], 'Y'), true);
+      // other modes: the company's own flag only
+      const r = company([linked({ PERSON_PEP: 'Y' })]);
+      r.PEP = 'N';
+      assert.equal(realMapping(undefined, 'CIF_REFERENCE').mapper.map(r).pep, false);
+    });
+
+    it('a CIF without any account is not sent as a customer: NO_ACCOUNT_YET (validation, rechecked)', async () => {
+      const cases = new InMemoryKycCaseRepository();
+      const reis = new FakeReis();
+      const workflow = realWorkflow({
+        cases,
+        reis,
+        updater: new RecordingStatusUpdater(),
+        identity: 'CIF',
+      });
+      const person = { ...individualRequest(), ACCOUNT_COUNT: 0 };
+      const r = (await workflow.submit(person, { seqNo: 1 })) as SubmissionFailed;
+      assert.deepEqual([r.outcome, r.stage, r.code], ['FAILED', 'VALIDATION', 'NO_ACCOUNT_YET']);
+      assert.equal(reis.calls.length, 0);
+      reis.answer(CLEAN(601));
+      const later = await workflow.submit(
+        { ...individualRequest(), ACCOUNT_COUNT: 1 },
+        { seqNo: 1 },
+      );
+      assert.equal(later.outcome, 'ONBOARDED', 'sent once the CIF has an account');
+    });
+  });
 });

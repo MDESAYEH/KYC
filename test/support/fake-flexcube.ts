@@ -82,6 +82,8 @@ export class FakeFlexcube {
   readonly staging = new Map<string, StagingRow>();
   /** STTM_CUSTOMER_CUSTOM.SCAN_TIME per CIF, as a clock tick. */
   readonly scanTimes = new Map<string, number>();
+  /** STTM_KYC_CORP_KEYPERSONS: company KYC_REF_NO -> the KYC_IDs of its key persons. */
+  readonly keypersons = new Map<string, string[]>();
   readonly calls: PortCall[] = [];
   private readonly faults = new Map<string, { fn: Fault; times: number }>();
   private clock = 0;
@@ -173,6 +175,7 @@ type TriggerPort = Pick<
   | 'markPicked'
   | 'markError'
   | 'markScanTime'
+  | 'revalueLinkedCompanies'
 >;
 
 /** CustomerTriggerSource over FakeFlexcube (delays are not modelled: every row is due). */
@@ -314,6 +317,20 @@ export class FakeTriggerSource implements TriggerPort {
     return this.db.run('trigger.markError', [work, picked], () =>
       this.move(work, [picked ? 'P' : work.recheck ? 'E' : work.revaluation ? 'R' : 'U'], 'E'),
     );
+  }
+
+  revalueLinkedCompanies(kycRefNo: string): Promise<number> {
+    return this.db.run('trigger.revalueLinkedCompanies', [kycRefNo], () => {
+      let n = 0;
+      for (const t of this.db.triggers.values()) {
+        const persons = this.db.keypersons.get(t.kycRefNo) ?? [];
+        if (t.readyToScan === 'P' && t.kycRefNo !== kycRefNo && persons.includes(kycRefNo)) {
+          t.readyToScan = 'R';
+          n++;
+        }
+      }
+      return n;
+    });
   }
 
   markScanTime(work: TriggerWork): Promise<boolean> {
