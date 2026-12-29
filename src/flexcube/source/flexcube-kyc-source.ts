@@ -127,7 +127,11 @@ export class FlexcubeKycSource {
         : await this.loadIndividual(kyc.kycRefNo);
     if (!this.countAccounts) return request;
     const rows = await this.db.query(KYC_ACCOUNT_COUNT_SQL, { kycRefNo: kyc.kycRefNo });
-    return { ...request, ACCOUNT_COUNT: Number(rows[0]?.N ?? 0) };
+    return {
+      ...request,
+      ACCOUNT_COUNT: Number(rows[0]?.N ?? 0),
+      KEYPERSON_OF: Number(rows[0]?.K ?? 0),
+    };
   }
 
   private async one(sql: string, kycRefNo: string): Promise<SqlRow> {

@@ -81,10 +81,13 @@ starts with the chosen value).
 
 `CIF` also applies Vneuron's answers of 28/12/2026:
 
-- **A CIF without any account** (an account not closed in `STTM_CUST_ACCOUNT`; one waiting for authorization counts)
-  is never sent to REIS as a customer: the submission fails validation with `NO_ACCOUNT_YET` and the recheck sends it
-  as a customer once it has an account. Such a key person reaches REIS only as a related party (formId 3 / 4), so a
-  party call never overwrites a customer's own KYC form.
+- **An individual key person without any account** (an individual KYC that another company's key persons reference in
+  `KYC_ID`, and no account not closed in `STTM_CUST_ACCOUNT`; one waiting for authorization counts) is never sent to
+  REIS as a customer: the submission fails validation with `NO_ACCOUNT_YET` and the recheck sends it as a customer
+  once it has an account. Such a key person reaches REIS only as a related party (formId 3), so a party call never
+  overwrites a customer's own KYC form. Companies, and individuals no company references, are sent as usual, with or
+  without an account (bank 29/12/2026). An individual's CIF processed before any company references it is sent as a
+  customer: branches open the company's key persons before the key person's own CIF, or the CIF waits for an account.
 - **A key person's change** (their own KYC's new revision, U or R, sent or refused before REIS) sets R on every company
   whose key persons reference it (`STTM_KYC_CORP_KEYPERSONS.KYC_ID`), trigger P only
   (`flexcube.trigger.linkedCompaniesRevalued`). The key person's `STTM_KYC_MASTER.MOD_NO` is kept in the company's

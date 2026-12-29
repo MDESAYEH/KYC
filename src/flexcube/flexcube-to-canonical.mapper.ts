@@ -56,8 +56,16 @@ export class FlexcubeToCanonicalMapper implements IFlexcubeToCanonicalMapper {
   }
 
   map(request: FlexcubeCustomerRequest): CanonicalKycCustomer {
-    // a CIF without any account is not a REIS customer (Vneuron 28/12/2026): it waits for its first account
-    if (this.identity === 'CIF' && request.ACCOUNT_COUNT === 0) throw new AwaitingAccountError();
+    // an individual key person without any account is not a REIS customer (Vneuron 28/12/2026): it waits for its
+    // first account. Companies and individuals that are no company's key person are sent as usual (bank 29/12/2026).
+    if (
+      this.identity === 'CIF' &&
+      request.CUSTOMER_TYPE === 'INDIVIDUAL' &&
+      request.ACCOUNT_COUNT === 0 &&
+      (request.KEYPERSON_OF ?? 0) > 0
+    ) {
+      throw new AwaitingAccountError();
+    }
     const base = {
       kycRefNo: requireText(request.KYC_REF_NO, 'KYC_REF_NO'),
       customerNo: this.optional(request.CUSTOMER_NO) ?? null,

@@ -142,6 +142,8 @@ export interface FlexcubeCustomerRequest {
   PEP: string;
   /** Accounts (not closed) of this KYC's customer; read only with FLEXCUBE_KEYPERSON_IDENTITY = CIF. */
   ACCOUNT_COUNT?: number;
+  /** Key person rows of other companies that reference this KYC (KYC_ID); read with ACCOUNT_COUNT. */
+  KEYPERSON_OF?: number;
   /**
    * CONFIRMED: FLEXCUBE stores PRODUCT_CODE (ACCOUNT_CLASS is reference only). One KYC can hold
    * several products (STTM_KYC_RETAIL_PRODUCT_CUSTOM / STTM_KYC_CORP_PRODUCT_CUSTOM rows).

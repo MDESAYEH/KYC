@@ -59,7 +59,7 @@ export class AwaitingAccountError extends TransformationError {
   readonly kind = 'AWAITING_ACCOUNT' as const;
   constructor() {
     super(
-      'The CIF has no account yet: it is sent to REIS as a customer once it has one',
+      'A key person without any account: sent to REIS only as a related party of their companies, and as a customer once they have an account',
       'STTM_CUST_ACCOUNT',
     );
   }

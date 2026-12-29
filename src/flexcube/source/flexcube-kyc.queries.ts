@@ -119,10 +119,15 @@ export const CORPORATE_COUNTRIES_SQL = `
    WHERE KYC_REF_NO = :kycRefNo ORDER BY OPERATION_COUNTRY`;
 
 /**
- * Accounts (not closed) of the customer(s) of a KYC (FLEXCUBE_KEYPERSON_IDENTITY = CIF): a CIF without any account is
- * not sent to REIS as a customer (Vneuron 28/12/2026). An account still waiting for authorization counts (OBDX).
+ * FLEXCUBE_KEYPERSON_IDENTITY = CIF: accounts (not closed) of the customer(s) of a KYC, and the companies whose key
+ * persons reference this KYC (STTM_KYC_CORP_KEYPERSONS.KYC_ID). An individual key person without any account is not
+ * sent to REIS as a customer (Vneuron 28/12/2026); every other KYC is (bank 29/12/2026). An account still waiting for
+ * authorization counts (OBDX).
  */
 export const KYC_ACCOUNT_COUNT_SQL = `
-  SELECT COUNT(*) AS N FROM STTM_CUST_ACCOUNT a
-    JOIN STTM_CUSTOMER c ON c.CUSTOMER_NO = a.CUST_NO
-   WHERE c.KYC_REF_NO = :kycRefNo AND NVL(a.RECORD_STAT, 'O') <> 'C'`;
+  SELECT (SELECT COUNT(*) FROM STTM_CUST_ACCOUNT a
+            JOIN STTM_CUSTOMER c ON c.CUSTOMER_NO = a.CUST_NO
+           WHERE c.KYC_REF_NO = :kycRefNo AND NVL(a.RECORD_STAT, 'O') <> 'C') AS N,
+         (SELECT COUNT(*) FROM STTM_KYC_CORP_KEYPERSONS k
+           WHERE TRIM(k.KYC_ID) = :kycRefNo AND k.KYC_REF_NO <> :kycRefNo) AS K
+    FROM DUAL`;

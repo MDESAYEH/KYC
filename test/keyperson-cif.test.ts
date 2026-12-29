@@ -300,16 +300,36 @@ describe('Key persons with their own KYC and CIF (FLEXCUBE_KEYPERSON_IDENTITY)',
         updater: new RecordingStatusUpdater(),
         identity: 'CIF',
       });
-      const person = { ...individualRequest(), ACCOUNT_COUNT: 0 };
+      const person = { ...individualRequest(), ACCOUNT_COUNT: 0, KEYPERSON_OF: 1 };
       const r = (await workflow.submit(person, { seqNo: 1 })) as SubmissionFailed;
       assert.deepEqual([r.outcome, r.stage, r.code], ['FAILED', 'VALIDATION', 'NO_ACCOUNT_YET']);
       assert.equal(reis.calls.length, 0);
       reis.answer(CLEAN(601));
       const later = await workflow.submit(
-        { ...individualRequest(), ACCOUNT_COUNT: 1 },
+        { ...individualRequest(), ACCOUNT_COUNT: 1, KEYPERSON_OF: 1 },
         { seqNo: 1 },
       );
       assert.equal(later.outcome, 'ONBOARDED', 'sent once the CIF has an account');
+    });
+
+    it('only an individual key person waits for an account: a company, or an individual no company references, is sent (bank 29/12/2026)', () => {
+      const { mapper } = realMapping(undefined, 'CIF');
+      const ok = (r: FlexcubeCustomerRequest) => {
+        try {
+          mapper.map(r);
+          return 'mapped';
+        } catch (e) {
+          return (e as Error).name;
+        }
+      };
+      assert.equal(ok({ ...individualRequest(), ACCOUNT_COUNT: 0, KEYPERSON_OF: 0 }), 'mapped');
+      assert.equal(
+        ok({ ...individualRequest(), ACCOUNT_COUNT: 0, KEYPERSON_OF: 2 }),
+        'AwaitingAccountError',
+      );
+      assert.equal(ok({ ...individualRequest(), ACCOUNT_COUNT: 1, KEYPERSON_OF: 2 }), 'mapped');
+      const firm = { ...corporateRequest(), ACCOUNT_COUNT: 0, KEYPERSON_OF: 1 };
+      assert.notEqual(ok(firm), 'AwaitingAccountError', 'a company without an account is sent');
     });
   });
 });
